@@ -1,0 +1,56 @@
+name: Static checks
+
+on: pull_request
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  static:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+
+      - name: Check pull request diff
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: git diff --check --no-ext-diff --no-textconv "$BASE_SHA" HEAD --
+
+      - name: Validate pipeline project layout
+        run: |
+          git ls-files -z -- ':(glob)snakemake/**/workflow/Snakefile' |
+            while IFS= read -r -d '' snakefile; do
+              project="${snakefile%/workflow/Snakefile}"
+              for file in pyproject.toml uv.lock README.md; do
+                if [[ ! -f "$project/$file" ]]; then
+                  printf 'Missing file: %s\n' "$project/$file" >&2
+                  exit 1
+                fi
+              done
+              for dir in src tests; do
+                if [[ ! -d "$project/$dir" ]]; then
+                  printf 'Missing directory: %s\n' "$project/$dir" >&2
+                  exit 1
+                fi
+              done
+            done
+
+      - name: Validate core dependency boundary
+        run: |
+          packages="$(yq -p toml -o yaml -e '.package[].name' uv.lock)"
+          if unexpected="$(grep -Ex 'altair|matplotlib|plotly|seaborn|snakemake|torch|transformers|wandb' <<< "$packages")"; then
+            printf 'Root lock contains non-core dependencies:\n%s\n' "$unexpected" >&2
+            exit 1
+          fi
