@@ -57,17 +57,14 @@
   published interfaces, serialized formats, and downstream caller contracts,
   or agree on a migration first. Retain a temporary adapter only when the
   existing contract requires it or the user has agreed. Give it an owner and
-  a removal trigger. Confirm that the old form is internal and cite the
-  surviving call sites before flagging a compatibility shim in review.
+  a removal trigger.
 
 ## Reuse and removal
 
 - Before adding a helper or data structure, search the codebase, its shared
   packages, and the owning `pyproject.toml` for an available implementation.
   Reuse an existing implementation when the relevant behavior matches and the
-  import respects the project boundary and its optional dependencies. For a
-  review finding, open the existing file and cite its function signature and
-  path.
+  import respects the project boundary and its optional dependencies.
 - Delete dead code, unused parameters, obsolete options, and abandoned
   experiment code. Check for dynamic callers before removing a path that loses
   its last static reference. Keep the artifacts needed to reproduce accepted
@@ -285,3 +282,9 @@ When reviewing tests, flag the test if the answer to any question is "yes":
 
 Ask for low-value tests to be deleted or rewritten. More tests are not better
 when they pin implementation details and miss real regressions.
+
+## Maintaining these standards
+
+Ground new rules in a fixed review finding, a fix commit, a cleanup that removed
+the pattern across the repo, or a verified solution record. State a condition a
+reviewer can see in a diff. Retire the rule when an automated check enforces it.

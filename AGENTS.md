@@ -9,7 +9,7 @@ If a needed skill is unavailable, tell the user before editing. Let them choose 
 
 | Task | CE skill |
 | --- | --- |
-| Draft or revise prose | `ce-noslop` |
+| Draft or revise original prose | `ce-noslop` |
 | Plan a multi-file change or resolve a design decision | `ce-plan` |
 | Diagnose a failure with an unknown cause | `ce-debug` |
 | Implement an agreed change | `ce-work` within the requested delivery scope |
@@ -18,6 +18,8 @@ If a needed skill is unavailable, tell the user before editing. Let them choose 
 | Draft or publish a PR | `ce-commit-push-pr` in the mode the user requested |
 | Hand off to another agent or session | `ce-handoff` |
 
+Keep emoji out of agent-authored prose.
+
 When a prior decision, incident, or exact error could inform the work, search `.ce/solutions/` by `module`, `tags`, or `problem_type`.
 
 When verified work corrects a mistaken assumption about how the system behaves, offer once at completion to run `ce-compound`. Run it only with approval and let it decide whether and how to capture the lesson.
@@ -25,20 +27,15 @@ When verified work corrects a mistaken assumption about how the system behaves, 
 ## Development and review
 
 Read [CODING_STANDARDS.md](CODING_STANDARDS.md) before writing or reviewing code.
+Use [REVIEW.md](REVIEW.md) for the evidence reviewers should include in findings.
 The [pre-commit configuration](.pre-commit-config.yaml) defines the lint, formatting, and type checks. Its `mypy` hook checks the entire root `marin_dna` package.
 
 Run `ce-code-review` before opening a substantive PR and resolve or explain its findings. Use targeted verification for small follow-up fixes. Repeat the review when the branch's design, scope, or risk changes materially, or when the user asks.
 
-## Communication and publishing
+## Publishing
 
-Never say “You're absolutely right!”
-
-Add `agent-generated` to issues and pull requests created by an agent.
-Begin agent-authored PR and issue comments with `🤖` unless the user approved the exact text. Reserve that marker for comments.
-Omit agent attribution in commit messages and PR and issue bodies, including `Co-Authored-By` trailers naming the agent, “Generated with …” footers, and attribution emoji.
-
-Inspect the exact titles, bodies, and comments before publishing. Cut raw implementation notes, test narration, prompt-shaped headings, and claims that rely on emphasis for credibility.
-Write the PR description to stand on its own as a squash-commit message. Preserve what changed, why, and the measured results and caveats a future reader needs. Remove boilerplate headings, diff narration, and implementation inventories. Link extended history to an issue or source artifact.
+Write PR descriptions as squash-commit messages. Preserve what changed, why, and the evidence and caveats a future reader needs. Link extended history to an issue or source artifact.
+Review the exact text before publishing. Keep agent attribution and tool branding out of commits, issue bodies, and PR descriptions.
 
 Direct pushes to the default branch, merges, and PR closure require explicit user approval.
 
