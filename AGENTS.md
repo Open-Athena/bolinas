@@ -1,18 +1,4 @@
-# Project guidelines
-
-*Adapted for MarinDNA from `marin-community/marin-style`’s `AGENTS-core.md` at `d855d6304ad0532c131ef2e208db84ed7acf4721` (Apache-2.0).*
-
-## Operating boundaries
-
-### Forbidden actions
-
-MarinDNA submits jobs to shared clusters such as Iris. **Never administer shared infrastructure. Stopping, restarting, reconfiguring, or tearing down a shared cluster is forbidden.**
-
-### Actions requiring explicit user approval
-
-- Launching paid remote compute.
-- Reading or writing large amounts of data across cloud regions or over the public internet, including transfers initiated by a job.
-- Pushing directly to the default branch, merging a PR, or closing a PR.
+# MarinDNA agent guidelines
 
 ## Compound Engineering
 
@@ -47,3 +33,15 @@ Run `ce-code-review` before opening a substantive PR and resolve or explain its 
 
 Write PR descriptions as squash-commit messages. Preserve what changed, why, and the evidence and caveats a future reader needs. Link extended history to an issue or source artifact.
 Review the exact text before publishing. Keep agent attribution and tool branding out of commits, issue bodies, and PR descriptions.
+
+## Operating boundaries
+
+### Forbidden actions
+
+MarinDNA submits jobs to shared clusters such as Iris. **Never administer shared infrastructure. Stopping, restarting, reconfiguring, or tearing down a shared cluster is forbidden.**
+
+### Actions requiring explicit user approval
+
+- Launching paid remote compute.
+- Reading or writing large amounts of data across cloud regions or over the public internet, including transfers initiated by a job.
+- Pushing directly to the default branch, merging a PR, or closing a PR.

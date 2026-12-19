@@ -1,7 +1,5 @@
 # Coding standards
 
-*Adapted for MarinDNA from `marin-community/marin-style` at `d855d6304ad0532c131ef2e208db84ed7acf4721` (Apache-2.0). The sources are `AGENTS-core.md`, `TESTING-core.md`, and selected rules from `lint/cruft.md`, `lint/meta.md`, `lint/robustness.md`, and `lint/prose.md`.*
-
 ## Code style and naming
 
 - Keep imports at the top of the file. Use local imports only to handle an
@@ -282,6 +280,20 @@ When reviewing tests, flag the test if the answer to any question is "yes":
 
 Ask for low-value tests to be deleted or rewritten. More tests are not better
 when they pin implementation details and miss real regressions.
+
+## Sources
+
+These standards draw on `marin-community/marin-style` at
+`d855d6304ad0532c131ef2e208db84ed7acf4721` (Apache-2.0).
+
+| Upstream source | Guidance adapted |
+| --- | --- |
+| [AGENTS-core.md](https://github.com/marin-community/marin-style/blob/d855d6304ad0532c131ef2e208db84ed7acf4721/src/marin_style/assets/agents/AGENTS-core.md) | Code style, types, APIs, configuration, errors, compatibility, documentation, and reuse. It also informed selected publishing and infrastructure rules in [AGENTS.md](AGENTS.md). |
+| [TESTING-core.md](https://github.com/marin-community/marin-style/blob/d855d6304ad0532c131ef2e208db84ed7acf4721/src/marin_style/assets/agents/TESTING-core.md) | Test design, tests to reject, mocks and fakes, timing, numerical checks, pytest style, and review checklist. |
+| [lint/cruft.md](https://github.com/marin-community/marin-style/blob/d855d6304ad0532c131ef2e208db84ed7acf4721/src/marin_style/lint/cruft.md#L74) | `ml-speculative-abstraction` for premature abstractions and forwarding helpers. |
+| [lint/meta.md, caller migration](https://github.com/marin-community/marin-style/blob/d855d6304ad0532c131ef2e208db84ed7acf4721/src/marin_style/lint/meta.md#L151) and [helper reuse](https://github.com/marin-community/marin-style/blob/d855d6304ad0532c131ef2e208db84ed7acf4721/src/marin_style/lint/meta.md#L185) | `ml-compat-shim-not-migration` and `ml-reinvents-existing-helper`, including the evidence requirements in [REVIEW.md](REVIEW.md). |
+| [lint/robustness.md](https://github.com/marin-community/marin-style/blob/d855d6304ad0532c131ef2e208db84ed7acf4721/src/marin_style/lint/robustness.md#L75) | `ml-try-except-fallback` for fail-fast behavior and documented fallback exceptions. |
+| [lint/prose.md](https://github.com/marin-community/marin-style/blob/d855d6304ad0532c131ef2e208db84ed7acf4721/src/marin_style/lint/prose.md#L139) | `ml-impl-narration-docstring` for caller-facing docstrings and where to explain implementation details. |
 
 ## Maintaining these standards
 
