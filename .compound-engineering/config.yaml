@@ -1,0 +1,3 @@
+# ce-config-template-version: 10
+# See config.example.yaml for the full template.
+docs_root: .ce
