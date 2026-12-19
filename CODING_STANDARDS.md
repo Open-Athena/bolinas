@@ -1,14 +1,107 @@
 # Coding standards
 
+*Adapted for MarinDNA from `marin-community/marin-style` at `d855d6304ad0532c131ef2e208db84ed7acf4721` (Apache-2.0). The sources are `AGENTS-core.md`, `TESTING-core.md`, and selected rules from `lint/cruft.md`, `lint/meta.md`, `lint/robustness.md`, and `lint/prose.md`.*
+
+## Code style and naming
+
+- Keep imports at the top of the file. Use local imports only to handle an
+  optional dependency or break a runtime import cycle. Fix type-level cycles
+  with shared types or a `Protocol` in place of `TYPE_CHECKING` guards.
+- Prefer top-level functions when code does not mutate shared state. Keep
+  inheritance shallow and use early returns to reduce nesting.
+- Use named module-level constants for magic strings and numbers. Separate
+  computation from I/O, such as uploading or writing its result. Use context
+  managers to manage resources.
+- Prefer logging over `print` outside scripts and debugging.
+- Give new modules descriptive names such as `text_cleaning.py`. Avoid
+  catch-all `*_utils.py` modules. Name query functions for what they return,
+  such as `task_status` for a function returning a status.
+- Use seconds for durations by default and omit a redundant `_s` suffix. Spell
+  out units where they would otherwise be ambiguous. Use `exec` or full words
+  rather than abbreviations such as `exe`.
+
+## Types, configuration, and APIs
+
+- Prefer dataclasses or named tuples for fixed records, `StrEnum` for a closed
+  set of string identifiers, and an enum for states encoded by several booleans.
+- Use a `Protocol` to decouple consumers from a concrete implementation when
+  there is a real interface boundary. Prefer a small concrete helper over a
+  speculative union, protocol, or generic wrapper with one implementation.
+  A second variant already in flight or an extension the user explicitly
+  designed can justify the seam. A single-caller forwarding helper needs to add
+  clarity.
+- Choose one input type instead of `X | str` plus internal type dispatch.
+  Normalize input once at the boundary. Accept only what the API needs. Use
+  meaningful parameters such as `num_workers` in place of `parallel`, and use
+  separate implementations for variants selected by flags such as `docker=True`.
+- Require critical parameters explicitly. Keep defaults in one canonical
+  location, resolve environment-dependent defaults once, and reject unknown
+  inputs early. Prefer explicit constructor or config parameters over new
+  environment variables. Avoid `default_*` wrappers that hide the actual
+  defaults or mechanism.
+- Compose configurations with nested configs. Use `dataclasses.replace` to
+  derive a new config without mutating a caller-owned config in place.
+
+## Errors and compatibility
+
+- Let exceptions propagate by default. Catch a specific exception to add
+  meaningful context and re-raise, or to implement intentional control flow.
+  Graceful degradation at an I/O or deserialization boundary needs a documented,
+  tested fallback. For example, a parse failure must remain distinguishable
+  from an empty result.
+- Avoid defensive `None` checks and broad exception handlers that hide broken
+  invariants. Assert internal invariants and raise `ValueError` for invalid
+  inputs that should fail. Silencing an exception requires an explicit request.
+- Migrate editable in-repo callers in the same change and remove old aliases,
+  `hasattr` compatibility branches, and forwarding properties. Preserve
+  published interfaces, serialized formats, and downstream caller contracts,
+  or agree on a migration first. Retain a temporary adapter only when the
+  existing contract requires it or the user has agreed. Give it an owner and
+  a removal trigger. Confirm that the old form is internal and cite the
+  surviving call sites before flagging a compatibility shim in review.
+
+## Reuse and removal
+
+- Before adding a helper or data structure, search the codebase, its shared
+  packages, and the owning `pyproject.toml` for an available implementation.
+  Reuse an existing implementation when the relevant behavior matches and the
+  import respects the project boundary and its optional dependencies. For a
+  review finding, open the existing file and cite its function signature and
+  path.
+- Delete dead code, unused parameters, obsolete options, and abandoned
+  experiment code. Check for dynamic callers before removing a path that loses
+  its last static reference. Keep the artifacts needed to reproduce accepted
+  research results.
+- Avoid redundant `__all__` lists that merely repeat the names imported by
+  `__init__.py`.
+
+## Documentation and comments
+
+- Use concise Google-style docstrings for public APIs. Omit docstrings for
+  trivial functions with clear names. Explain the caller contract, including
+  meaningful edge cases or ordering guarantees. Put a load-bearing implementation
+  detail in a comment beside the code it explains.
+- Use comments to explain module or class behavior and subtle logic. Clarify an
+  unavoidable non-obvious boolean argument with an inline comment. Delete stale
+  comments when found.
+- Keep Markdown documentation in sync with behavior. Use standard links and
+  write docs that stand alone without the authoring conversation.
+
 ## Genomic coordinates
 
 Use 0-based, half-open genomic coordinates internally.
 Convert formats such as GTF, VCF, SAM, and samtools-style regions at the tool or file boundary.
 Document any deviation.
 
-## Testing
+## Snakemake
 
-*Adapted from [Marin Style’s TESTING-core.md](https://github.com/marin-community/marin-style/blob/d855d6304ad0532c131ef2e208db84ed7acf4721/src/marin_style/assets/agents/TESTING-core.md) (Apache-2.0) and modified for MarinDNA.*
+- In inline `run:` blocks, delegate data transformations to importable package functions. Expose standalone workflow commands as package entry points.
+- Set pipeline-wide defaults in the checked-in profile. Declare external bioinformatics tools in the rule's Conda environment.
+- When extending pipelines that share data or storage on S3, preserve existing rule names, inputs, outputs, parameters, and the behavior of the code they call. Give the new path its own output namespace. Producer-keyed paths alone do not make an in-place change safe. Get explicit approval before changing the contract of an existing shared path.
+
+Follow the [Snakemake dry-run and execution procedure](.agents/skills/develop-snakemake-pipelines/SKILL.md#dry-run-the-affected-targets) when validating or running a workflow.
+
+## Testing
 
 ### Core rule
 
@@ -192,20 +285,3 @@ When reviewing tests, flag the test if the answer to any question is "yes":
 
 Ask for low-value tests to be deleted or rewritten. More tests are not better
 when they pin implementation details and miss real regressions.
-
-## Snakemake
-
-- In inline `run:` blocks, delegate data transformations to importable package functions. Expose standalone workflow commands as package entry points.
-- Set pipeline-wide defaults in the checked-in profile. Declare external bioinformatics tools in the rule's Conda environment.
-- When extending pipelines that share data or storage on S3, preserve existing rule names, inputs, outputs, parameters, and the behavior of the code they call. Give the new path its own output namespace. Producer-keyed paths alone do not make an in-place change safe. Get explicit approval before changing the contract of an existing shared path.
-
-Follow the [Snakemake dry-run and execution procedure](.agents/skills/develop-snakemake-pipelines/SKILL.md#dry-run-the-affected-targets) when validating or running a workflow.
-
-## Marin lint criteria
-
-Read the linked rule and its exceptions before applying it.
-
-- Abstractions: [`ml-speculative-abstraction`](https://github.com/marin-community/marin-style/blob/d855d6304ad0532c131ef2e208db84ed7acf4721/src/marin_style/lint/cruft.md#L74).
-- Compatibility and reuse: [`ml-compat-shim-not-migration`](https://github.com/marin-community/marin-style/blob/d855d6304ad0532c131ef2e208db84ed7acf4721/src/marin_style/lint/meta.md#L151) and [`ml-reinvents-existing-helper`](https://github.com/marin-community/marin-style/blob/d855d6304ad0532c131ef2e208db84ed7acf4721/src/marin_style/lint/meta.md#L185).
-- Error handling: [`ml-try-except-fallback`](https://github.com/marin-community/marin-style/blob/d855d6304ad0532c131ef2e208db84ed7acf4721/src/marin_style/lint/robustness.md#L75).
-- Docstrings: [`ml-impl-narration-docstring`](https://github.com/marin-community/marin-style/blob/d855d6304ad0532c131ef2e208db84ed7acf4721/src/marin_style/lint/prose.md#L139).
