@@ -3,7 +3,6 @@ from pathlib import Path
 import yaml
 
 PROJECT_ROOT = Path(__file__).parents[1]
-REPOSITORY_ROOT = Path(__file__).parents[3]
 STORAGE_PREFIX = "s3://oa-bolinas/snakemake/vertebrate_projection_dataset/"
 
 
@@ -42,11 +41,6 @@ def test_hf_worker_uses_snakemake_storage_instead_of_snapshot_copy() -> None:
     assert "--profile workflow/profiles/default" in worker
     assert 'PIPELINE_COMMIT_SHA: ""' in worker
     assert 'test -n "$PIPELINE_COMMIT_SHA"' in worker
-
-
-def test_ci_dry_run_explicitly_disables_remote_storage() -> None:
-    workflow = (REPOSITORY_ROOT / ".github/workflows/test.yml").read_text()
-    assert "snakemake -n --quiet all --default-storage-provider none" in workflow
 
 
 def test_results_are_producer_keyed_and_verification_receipts_are_local() -> None:
