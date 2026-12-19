@@ -2,6 +2,18 @@
 
 *Adapted for MarinDNA from `marin-community/marin-style`’s `AGENTS-core.md` at `d855d6304ad0532c131ef2e208db84ed7acf4721` (Apache-2.0).*
 
+## Operating boundaries
+
+### Forbidden actions
+
+MarinDNA submits jobs to shared clusters such as Iris. **Never administer shared infrastructure. Stopping, restarting, reconfiguring, or tearing down a shared cluster is forbidden.**
+
+### Actions requiring explicit user approval
+
+- Launching paid remote compute.
+- Reading or writing large amounts of data across cloud regions or over the public internet, including transfers initiated by a job.
+- Pushing directly to the default branch, merging a PR, or closing a PR.
+
 ## Compound Engineering
 
 Use [Compound Engineering](https://github.com/EveryInc/compound-engineering-plugin#install) by default.
@@ -20,7 +32,7 @@ If a needed skill is unavailable, tell the user before editing. Let them choose 
 
 Keep emoji out of agent-authored prose.
 
-When a prior decision, incident, or exact error could inform the work, search `.ce/solutions/` by `module`, `tags`, or `problem_type`.
+When a prior decision, incident, or exact error could inform the work, search `.ce/solutions/` by `module`, `tags`, or `problem_type`. Link a relevant plan or learning from the issue or PR when it records why a decision was made. Keep routine progress logs out of the tracked tree.
 
 When verified work corrects a mistaken assumption about how the system behaves, offer once at completion to run `ce-compound`. Run it only with approval and let it decide whether and how to capture the lesson.
 
@@ -35,15 +47,3 @@ Run `ce-code-review` before opening a substantive PR and resolve or explain its 
 
 Write PR descriptions as squash-commit messages. Preserve what changed, why, and the evidence and caveats a future reader needs. Link extended history to an issue or source artifact.
 Review the exact text before publishing. Keep agent attribution and tool branding out of commits, issue bodies, and PR descriptions.
-
-Direct pushes to the default branch, merges, and PR closure require explicit user approval.
-
-## Shared knowledge and task records
-
-Use CE plans for design proposals and link the canonical plan or learning from the relevant issue or PR when it explains a decision. Keep product documentation and subsystem runbooks with the code they govern.
-Use `ce-handoff` for session continuity. Keep routine progress logs out of `.agents/` and the tracked tree.
-
-## Shared infrastructure
-
-Get explicit approval before moving large amounts of data across cloud regions or over the public internet, including read-heavy jobs that would incur those transfers.
-Get explicit approval before stopping or restarting a shared cluster.

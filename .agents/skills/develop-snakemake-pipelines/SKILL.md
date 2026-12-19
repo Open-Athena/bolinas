@@ -17,4 +17,4 @@ Dry-run changes that can alter job selection, rerun reasons, or resource request
 
 Before a real run, inspect the dry-run's jobs, inputs, outputs, resources, and rerun reasons. Stop if it includes unintended upstream, expensive, or destructive jobs. Timestamp changes and default rerun triggers do not establish intent.
 
-Obtain explicit approval before launching paid remote compute. When running a new script or compute configuration, check progress, devices, mounts, and authentication during startup.
+When running a new script or compute configuration, check progress, devices, mounts, and authentication during startup.
