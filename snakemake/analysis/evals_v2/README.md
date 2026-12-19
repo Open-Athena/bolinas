@@ -166,6 +166,15 @@ A probe that targets a legacy score parquet must explicitly rerun that one `comp
 
 ## Setup
 
+### SkyPilot workers with BolinasJob
+
+Before launching, run `sky check aws -v` against the API server you will use and verify the AWS workload account where `BolinasJob` is configured.
+If you use a workspace, pass `--workspace <workspace>` to the check, launch in that same workspace, and confirm that any workspace AWS worker identity override selects `BolinasJob`.
+Check that `sky launch --help` lists `--config` before using this profile.
+For a fresh cluster, replace `--down` in the examples below with `--config "$(git rev-parse --show-toplevel)/sky-bolinas.yaml"`.
+On the worker, run `aws sts get-caller-identity` and verify the workload account and `assumed-role/BolinasJob/` in the ARN.
+Run `sky down <cluster-name>` from the launcher after completion or failure. `BolinasJob` lacks the EC2 permissions for worker-side teardown.
+
 ### Supported Sky GPU runtime
 
 The standard AWS GPU task pins the complete runtime instead of inheriting SkyPilot's changing default image.
@@ -191,7 +200,7 @@ The numerical gate re-scores the full 16,140-row `exp351-centered-step-1000` × 
 It validates finite, equally sized Float16 embedding vectors and checks the four raw score atoms against the checksummed PyTorch 2.8 parquet, using `rtol=1e-4, atol=0.15` for LLR and `rtol=1e-3, atol=1e-4` for mean JSD.
 The LLR tolerance covers the accumulated bf16 kernel differences observed when moving the fixed cell to the new driver, CUDA, and PyTorch stack.
 The example below uses a worker with automatic EC2 teardown.
-For a fresh EC2 cluster using the [Bolinas worker configuration](../../../AGENTS.md#aws-skypilot-workers), replace `--down` with `--config "$(git rev-parse --show-toplevel)/sky-bolinas.yaml"` and run `sky down evals-v2-gpu-runtime-462` from the launcher after completion or failure.
+See [SkyPilot workers with BolinasJob](#skypilot-workers-with-bolinasjob) for the launch and cleanup steps for that profile.
 
 Run the gate on a fresh one-GPU cluster:
 
@@ -248,7 +257,7 @@ at `s3://oa-bolinas/snakemake/analysis/evals_v2/`.
 It reads only the development `train` splits and removes complete mature-miRNA match groups from Mendelian metrics.
 Each arm runs Mendelian Traits and Complex Traits; CDS also runs the biologically scoped SGE evaluation.
 The following example uses a worker that supports `--down`.
-For `BolinasJob`, replace that flag with the project configuration as above and run `sky down evals-v2-exp517-gpn-cds-mendelian` from the launcher after the run.
+See [SkyPilot workers with BolinasJob](#skypilot-workers-with-bolinasjob) for the launch and cleanup steps for that profile.
 Launch one model-dataset target per Sky cluster so completed arms can begin evaluation independently:
 
 ```bash
