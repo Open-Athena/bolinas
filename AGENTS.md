@@ -1,85 +1,47 @@
-# Project Guidelines
+# MarinDNA agent guidelines
 
-MarinDNA develops genomic language models. Prioritize reproducibility and correctness, especially where genomic data can be silently corrupted.
+## Compound Engineering
 
-## Genomic Invariants
+Use [Compound Engineering](https://github.com/EveryInc/compound-engineering-plugin#install) by default.
+If a needed skill is unavailable, tell the user before editing. Let them choose whether to get help setting it up for their agent host or continue without it for the session.
 
-- Use 0-based, half-open genomic coordinates internally. Convert 1-based or closed formats such as GTF, VCF, SAM, `pyfaidx.get_seq()`, and samtools-style region strings at the tool boundary, and state any deviation.
+| Task | CE skill |
+| --- | --- |
+| Draft or revise original prose | `ce-noslop` |
+| Plan a multi-file change or resolve a design decision | `ce-plan` |
+| Diagnose a failure with an unknown cause | `ce-debug` |
+| Implement an agreed change | `ce-work` within the requested delivery scope |
+| Review a code change | `ce-code-review` |
+| Create a local commit | `ce-commit` |
+| Draft or publish a PR | `ce-commit-push-pr` in the mode the user requested |
+| Hand off to another agent or session | `ce-handoff` |
 
-## Project Boundaries
+Keep emoji out of agent-authored prose.
 
-- Each runnable workflow is its own dependency, source, test, and execution boundary. Put maintained Python in the owning project's `src/` package.
-- Keep the root `src/marin_dna/` package limited to lightweight genomic primitives shared by independent projects. It must not depend on training frameworks, Snakemake, W&B, plotting libraries, or pipeline-specific clients.
-- Prefer straightforward project-local code. Duplicate unstable logic across projects until a genuinely shared abstraction has emerged.
+When a prior decision, incident, or exact error could inform the work, search `.ce/solutions/` by `module`, `tags`, or `problem_type`. Link a relevant plan or learning from the issue or PR when it records why a decision was made. Keep routine progress logs out of the tracked tree.
 
-## Verification And Documentation
+When verified work corrects a mistaken assumption about how the system behaves, offer once at completion to run `ce-compound`. Run it only with approval and let it decide whether and how to capture the lesson.
 
-- Add tests for non-trivial maintained behavior in the owning project. For data pipelines, assert contracts such as schemas, row counts, value ranges, sequence lengths, coordinate bounds, and build or strand consistency.
-- Run `uv run --locked pytest` from every changed Python project's root. Use `uv` for Python dependencies.
-- Type-annotate parameters and return values in every project's `src/` package using current built-in generic and union syntax.
-- Treat the root README as a human-facing landing page. Keep it focused on the project's purpose, research questions, resources, community, and citation. Put setup and internal workflow guidance in this file or scoped documentation.
-- Update a workflow README when its user-visible behavior, configuration, outputs, or operating procedure changes.
-  Put package API contracts and implementation details in scoped reference documentation or docstrings.
-  Keep chronological experiment records in tracking issues and branches, and keep accepted interpretations in `docs/research/`.
-- In Markdown prose, put each sentence on its own source line and do not hard-wrap at a fixed column.
+## Development and review
 
-## Development Setup
+Following `ce-setup`’s recommended split, use [CODING_STANDARDS.md](CODING_STANDARDS.md) for the code and test rules `ce-work` follows and `ce-code-review` checks, and [REVIEW.md](REVIEW.md) for the evidence `ce-code-review` should cite in its findings.
+The [pre-commit configuration](.pre-commit-config.yaml) defines the lint, formatting, and type checks. Its `mypy` hook checks the entire root `marin_dna` package.
 
-Use `uv` for Python dependencies. Set up and test the lightweight root project with:
+Run `ce-code-review` before opening a substantive PR and resolve or explain its findings. Use targeted verification for small follow-up fixes. Repeat the review when the branch's design, scope, or risk changes materially, or when the user asks.
 
-```bash
-uv sync --locked --group dev
-uv run --locked pytest
-```
+## Publishing
 
-Install and run repository-level quality checks with:
+Write PR descriptions as squash-commit messages. Preserve what changed, why, and the evidence and caveats a future reader needs. Link extended history to an issue or source artifact.
+Review the exact text before publishing. Keep agent attribution and tool branding out of commits, issue bodies, and PR descriptions.
 
-```bash
-uv run --locked pre-commit install
-uv run --locked pre-commit run --all-files --show-diff-on-failure
-```
+## Operating boundaries
 
-Each runnable Snakemake workflow is an independent project. From every changed workflow directory, run:
+### Forbidden actions
 
-```bash
-uv sync --locked --group dev
-uv run --locked pytest
-uv run --locked snakemake -n
-```
+MarinDNA submits jobs to shared clusters such as Iris. **Never administer shared infrastructure. Stopping, restarting, reconfiguring, or tearing down a shared cluster is forbidden.**
 
-External bioinformatics programs remain in each rule's Conda environment. A root change runs the core project and dependent pipelines in CI; scheduled CI validates every project and lockfile.
+### Actions requiring explicit user approval
 
-## Repository Lifecycle
-
-- Merge only reusable, maintained framework code and documentation to `main`. Experiments, one-off analyses, competitor baselines, and dead ends remain on permanent branches and are cited with commit-pinned links.
-- If work on an experiment or another branch that will not merge to `main` uncovers a bug, missing capability, or generally reusable improvement, use `file-issue` to create a separate GitHub issue for the mainline change.
-  Do not rely on the incidental fix being recovered from the experiment branch later.
-- Use a stable lowercase branch name: `<agent>/issue-<number>-<summary>` when an issue exists, otherwise `<agent>/<summary>`.
-- Add `agent-generated` to every issue or pull request created by an agent.
-- Close an issue only after its completion criteria are met and its body and final comment record the outcome.
-  For research issues, follow the disposition and interpretation-merge gate in `run-research` and `maintain-knowledge-base`.
-- At the start of a task, identify every foreseeable approval, permission, credential, budget, paid-resource request, and scope decision needed to finish the work.
-  Ask for any missing authority or decision together in the first message.
-- Once those gates are cleared, complete the authorized work and its validation without requesting intermediate human feedback.
-  Return earlier only when an unforeseen blocker, new authority requirement, or material scope decision requires the user.
-- For repository changes intended for review, commit and push the branch, open or update a draft pull request, run an independent review over the published diff, and address its findings without asking for separate permission for these delivery steps.
-- Mark the pull request ready and ask for human feedback only after implementation, validation, publication, and independent review are complete.
-- Never push directly to `main` or merge or close a pull request without explicit user approval.
-
-## AWS SkyPilot workers
-
-Use the workload account where the project’s `BolinasJob` instance profile is configured, and check the regional quota for your instance type and purchase option.
-For a direct EC2 launch, select your AWS SSO profile and run `aws sts get-caller-identity --query Account --output text` to verify the intended account.
-In the EC2 launch wizard, select **Advanced details → IAM instance profile → BolinasJob**, or pass `--iam-instance-profile Name=BolinasJob` to `aws ec2 run-instances`.
-For SkyPilot, run `sky check aws -v` against the API server you will use and verify the activated AWS account.
-When using SkyPilot workspaces, scope the check with `sky check aws -v --workspace <workspace>` and launch in that same workspace.
-Pass `--config "$(git rev-parse --show-toplevel)/sky-bolinas.yaml"` to `sky launch`.
-For the config-file option, use [SkyPilot 0.9.1](https://github.com/skypilot-org/skypilot/blob/v0.9.1/docs/source/reference/config-sources.rst#cli-flag) or later and check that `sky launch --help` lists `--config`.
-Select the configuration when provisioning a new cluster.
-If the active SkyPilot workspace specifies its own AWS worker identity, it takes precedence and must also select `BolinasJob` for this procedure.
-To verify the worker identity, run `aws sts get-caller-identity` on the instance and verify the workload account and `assumed-role/BolinasJob/` in the ARN.
-An existing cluster keeps its original instance profile.
-The `BolinasJob` instance profile contains the IAM role also named `BolinasJob`, which grants the worker permission to list `s3://oa-bolinas` and read, upload, or overwrite objects.
-Workers can delete objects anywhere in this bucket, including inputs and final results.
-After the run, including after a failure, terminate a directly launched instance from EC2 or run `sky down <cluster-name>` from the authenticated SkyPilot launcher.
-SkyPilot's worker-side autostop and autodown need additional EC2 permissions, so use launcher-side cleanup when selecting this profile.
+- Launching paid remote compute.
+- Reading or writing large amounts of data across cloud regions or over the public internet, including transfers initiated by a job.
+- Pushing directly to the default branch, merging a PR, or closing a PR.

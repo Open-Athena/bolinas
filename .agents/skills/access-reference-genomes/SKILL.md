@@ -27,8 +27,7 @@ Use the Ensembl release 115 GRCh38 soft-masked primary assembly with Ensembl seq
 
 ## Convert Coordinates At The Boundary
 
-Keep MarinDNA coordinates 0-based and half-open. Convert only for an external API that uses another convention.
+Follow the [repository coordinate convention](../../../CODING_STANDARDS.md#genomic-coordinates) when querying a reference.
 
 - Convert `[start, end)` to the 1-based closed interval `start + 1` through `end` for `pyfaidx.get_seq()` and samtools-style region strings.
 - Convert returned intervals back immediately and assert the sequence or interval length equals `end - start`.
-- State any different tool-specific convention explicitly.

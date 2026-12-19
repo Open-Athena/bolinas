@@ -14,7 +14,7 @@ import pytest
 
 pytest.importorskip(
     "lm_eval",
-    reason="requires the marin runtime (not a core dep); see the marin-experiment skill",
+    reason="requires the optional Marin runtime",
 )
 
 from marin_dna_evals.lm_eval.dna_vep_llr_eval import (

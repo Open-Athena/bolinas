@@ -11,7 +11,7 @@ import pytest
 
 pytest.importorskip(
     "levanter",
-    reason="requires the marin runtime (not a core dep); see the marin-experiment skill",
+    reason="requires the optional Marin runtime",
 )
 
 from levanter.data.text.formats import LmDatasetFormatBase
