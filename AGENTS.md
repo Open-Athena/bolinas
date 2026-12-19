@@ -26,8 +26,7 @@ When verified work corrects a mistaken assumption about how the system behaves, 
 
 ## Development and review
 
-Read [CODING_STANDARDS.md](CODING_STANDARDS.md) before writing or reviewing code.
-Use [REVIEW.md](REVIEW.md) for the evidence reviewers should include in findings.
+Following `ce-setup`’s recommended split, use [CODING_STANDARDS.md](CODING_STANDARDS.md) for the code and test rules `ce-work` follows and `ce-code-review` checks, and [REVIEW.md](REVIEW.md) for the evidence `ce-code-review` should cite in its findings.
 The [pre-commit configuration](.pre-commit-config.yaml) defines the lint, formatting, and type checks. Its `mypy` hook checks the entire root `marin_dna` package.
 
 Run `ce-code-review` before opening a substantive PR and resolve or explain its findings. Use targeted verification for small follow-up fixes. Repeat the review when the branch's design, scope, or risk changes materially, or when the user asks.
