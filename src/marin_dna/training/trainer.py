@@ -35,14 +35,19 @@ from marin_dna.models.bimamba_moe.configuration_bimamba_moe import BiMamba2MoeCo
 from marin_dna.models.bimamba_moe.flops import compute_flops
 from marin_dna.models.bimamba_moe.modeling_bimamba_moe import BiMamba2MoeForMaskedLM
 from marin_dna.models.bimamba_moe.spec import BiMamba2MoeSpec
+from marin_dna.training.checkpoint_config import (
+    CheckpointConfig,
+    CheckpointTier,
+    plan_step_checkpoint_tier,
+)
 from marin_dna.training.checkpointing import (
     CheckpointCommit,
     SigtermPreemptionFlag,
     StepHangWatchdog,
     TrainingStateful,
     load_dcp_checkpoint,
-    read_latest_checkpoint,
     save_dcp_checkpoint,
+    select_resume_checkpoint,
 )
 from marin_dna.training.data import (
     DeterministicParquetSampler,
@@ -67,13 +72,13 @@ class TrainRunConfig:
 
     model_spec: BiMamba2MoeSpec
     data_prefix: str
-    checkpoint_root: str
     metrics_path: Path
     parallel: ParallelConfig = field(default_factory=ParallelConfig)
     backend: BackendConfig = field(default_factory=BackendConfig)
     optimizer: HyperballOptimizerConfig = field(
         default_factory=HyperballOptimizerConfig
     )
+    checkpoint: CheckpointConfig = field(default_factory=CheckpointConfig)
 
     seq_len: int = 8192
     global_batch_size: int = 8
@@ -83,9 +88,6 @@ class TrainRunConfig:
     lr_schedule: str = "linear"
     seed: int = 42
     steps_per_shard: int = 1
-    checkpoint_every: int = 100
-    save_final_checkpoint: bool = False
-    disable_checkpoint_writes: bool = False
     startup_timeout_seconds: float = 600.0
     step_timeout_seconds: float = 300.0
     bf16: bool = True
@@ -335,6 +337,7 @@ def run_training(cfg: TrainRunConfig) -> dict[str, Any]:
     sampler: DeterministicParquetSampler | None = None
     tracker: MetricsTracker | None = None
     loaded_commit: CheckpointCommit | None = None
+    loaded_tier: CheckpointTier | None = None
     step_watchdog: StepHangWatchdog | None = None
 
     try:
@@ -378,9 +381,17 @@ def run_training(cfg: TrainRunConfig) -> dict[str, Any]:
             global_num_experts=cfg.model_spec.num_experts,
         )
 
-        if not cfg.disable_checkpoint_writes:
-            loaded_commit = read_latest_checkpoint(cfg.checkpoint_root)
-            if loaded_commit is not None:
+        if cfg.checkpoint.is_enabled:
+            if dist.is_initialized():
+                selection_box: list[tuple[CheckpointTier, CheckpointCommit] | None] = [
+                    select_resume_checkpoint(cfg.checkpoint) if rank == 0 else None
+                ]
+                dist.broadcast_object_list(selection_box, src=0, device=device)
+                selection = selection_box[0]
+            else:
+                selection = select_resume_checkpoint(cfg.checkpoint)
+            if selection is not None:
+                loaded_tier, loaded_commit = selection
                 load_dcp_checkpoint(stateful, loaded_commit)
         startup_watchdog.heartbeat()
 
@@ -428,6 +439,7 @@ def run_training(cfg: TrainRunConfig) -> dict[str, Any]:
             optimizer_name=cfg.optimizer.kind.value,
             seq_len=cfg.seq_len,
             global_batch_tokens=global_batch_tokens,
+            checkpoint=cfg.checkpoint,
             git_sha=cfg.git_sha,
             gpu_type=cfg.gpu_type,
             world_size=world_size,
@@ -602,18 +614,29 @@ def run_training(cfg: TrainRunConfig) -> dict[str, Any]:
             step_history.append({"step": step, **metrics})
 
             should_preempt = preempt.is_triggered(distributed=dist.is_initialized())
-            if not cfg.disable_checkpoint_writes:
-                periodic_hit = (
-                    cfg.checkpoint_every > 0 and (step + 1) % cfg.checkpoint_every == 0
+            target_tier = plan_step_checkpoint_tier(
+                cfg.checkpoint,
+                completed_step=step + 1,
+                end_step=end_step,
+                preempted=should_preempt,
+            )
+            if target_tier is CheckpointTier.PERMANENT:
+                assert cfg.checkpoint.permanent_root is not None
+                save_dcp_checkpoint(
+                    stateful,
+                    cfg.checkpoint.permanent_root,
+                    git_sha=cfg.git_sha,
+                    rank=rank,
                 )
-                final_hit = cfg.save_final_checkpoint and (step + 1 == end_step)
-                if should_preempt or periodic_hit or final_hit:
-                    save_dcp_checkpoint(
-                        stateful,
-                        cfg.checkpoint_root,
-                        git_sha=cfg.git_sha,
-                        rank=rank,
-                    )
+            elif target_tier is CheckpointTier.TEMPORARY:
+                assert cfg.checkpoint.temporary_root is not None
+                save_dcp_checkpoint(
+                    stateful,
+                    cfg.checkpoint.temporary_root,
+                    git_sha=cfg.git_sha,
+                    rank=rank,
+                    max_to_keep=cfg.checkpoint.temporary_keep,
+                )
             if should_preempt:
                 preempted = True
                 break
@@ -637,6 +660,7 @@ def run_training(cfg: TrainRunConfig) -> dict[str, Any]:
         "loaded_checkpoint_uri": loaded_commit.checkpoint_uri
         if loaded_commit
         else None,
+        "loaded_checkpoint_tier": loaded_tier.value if loaded_tier else None,
         "total_tokens": stateful.total_tokens,
         "total_flops": stateful.total_flops,
         "preempted": preempted,

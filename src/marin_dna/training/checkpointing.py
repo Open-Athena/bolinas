@@ -4,6 +4,7 @@ import faulthandler
 import hashlib
 import json
 import os
+import re
 import shutil
 import signal
 import sys
@@ -27,9 +28,15 @@ from torch.distributed.checkpoint.stateful import Stateful
 from torch.distributed.tensor import DTensor, Replicate, Shard
 
 from marin_dna.backends.distributed import ParallelMesh
+from marin_dna.training.checkpoint_config import (
+    CheckpointConfig,
+    CheckpointTier,
+    normalize_checkpoint_root,
+)
 from marin_dna.training.optimizers import MarinHyperballOptimizer
 
 _STREAM_CHUNK_BYTES = 8 * 1024 * 1024
+_STEP_DIR_RE = re.compile(r"^step_(\d+)$")
 
 
 @dataclass(frozen=True)
@@ -284,7 +291,7 @@ def _stream_storage_to_file(src_uri: str, dst_path: Path) -> None:
 
 def read_latest_checkpoint(checkpoint_root: str) -> CheckpointCommit | None:
     """Read atomic ``latest.json`` commit marker from local path or CoreWeave S3."""
-    root = checkpoint_root.rstrip("/")
+    root = normalize_checkpoint_root(checkpoint_root, field_name="checkpoint_root")
     latest_uri = f"{root}/latest.json"
     if root.startswith("s3://"):
         from rigging.filesystem.storage_path import StoragePath
@@ -315,9 +322,12 @@ def save_dcp_checkpoint(
     git_sha: str,
     rank: int = 0,
     process_group: dist.ProcessGroup | None = None,
+    max_to_keep: int | None = None,
 ) -> CheckpointCommit:
-    """Save DCP checkpoint to local or S3 prefix and atomically write ``latest.json``."""
-    root = checkpoint_root.rstrip("/")
+    """Save DCP checkpoint to local or S3 prefix, commit ``latest.json``, then prune."""
+    if max_to_keep is not None and max_to_keep < 1:
+        raise ValueError(f"max_to_keep must be >= 1, got {max_to_keep}")
+    root = normalize_checkpoint_root(checkpoint_root, field_name="checkpoint_root")
     step_name = f"step_{stateful.step:08d}"
     target_uri = f"{root}/{step_name}"
 
@@ -363,10 +373,104 @@ def save_dcp_checkpoint(
             tmp_latest = Path(root) / ".latest.json.tmp"
             tmp_latest.write_text(commit_text, encoding="utf-8")
             tmp_latest.replace(latest_path)
+        if max_to_keep is not None:
+            prune_checkpoint_history(root, keep=max_to_keep, active_commit=commit)
 
     if dist.is_initialized():
         dist.barrier(group=process_group)
     return commit
+
+
+def prune_checkpoint_history(
+    checkpoint_root: str,
+    *,
+    keep: int,
+    active_commit: CheckpointCommit,
+) -> list[str]:
+    """Prune older step directories while preserving ``active_commit`` and ``keep`` newest."""
+    if keep < 1:
+        raise ValueError(f"keep must be >= 1, got {keep}")
+    root = normalize_checkpoint_root(checkpoint_root, field_name="checkpoint_root")
+    active_uri = normalize_checkpoint_root(
+        active_commit.checkpoint_uri, field_name="active_commit.checkpoint_uri"
+    )
+    older_entries: list[tuple[int, str]] = []
+
+    if root.startswith("s3://"):
+        from rigging.filesystem.storage_path import StoragePath
+
+        sp_root = StoragePath(root)
+        if not sp_root.exists():
+            return []
+        for child in sp_root.ls():
+            match = _STEP_DIR_RE.fullmatch(child.name)
+            if match is None:
+                continue
+            child_uri = str(child).rstrip("/")
+            if child_uri == root or child_uri == active_uri:
+                continue
+            if not child.isdir():
+                continue
+            step_num = int(match.group(1))
+            if step_num >= active_commit.step:
+                continue
+            older_entries.append((step_num, child_uri))
+    else:
+        root_path = Path(root)
+        if not root_path.exists():
+            return []
+        for child_path in root_path.iterdir():
+            match = _STEP_DIR_RE.fullmatch(child_path.name)
+            if match is None or not child_path.is_dir():
+                continue
+            child_uri = normalize_checkpoint_root(str(child_path), field_name="child")
+            if child_uri == root or child_uri == active_uri:
+                continue
+            step_num = int(match.group(1))
+            if step_num >= active_commit.step:
+                continue
+            older_entries.append((step_num, child_uri))
+
+    older_entries.sort(key=lambda item: item[0], reverse=True)
+    to_delete = sorted(older_entries[keep - 1 :], key=lambda item: item[0])
+    deleted: list[str] = []
+    for _step_num, uri in to_delete:
+        if root.startswith("s3://"):
+            from rigging.filesystem.storage_path import StoragePath
+
+            sp_child = StoragePath(uri)
+            if sp_child.exists():
+                sp_child.rmtree()
+        else:
+            shutil.rmtree(uri)
+        deleted.append(uri)
+    return deleted
+
+
+def select_resume_checkpoint(
+    cfg: CheckpointConfig,
+) -> tuple[CheckpointTier, CheckpointCommit] | None:
+    """Select the newest committed checkpoint across tiers (preferring permanent on tie)."""
+    if not cfg.is_enabled:
+        return None
+    temp_commit = (
+        read_latest_checkpoint(cfg.temporary_root)
+        if cfg.temporary_root is not None
+        else None
+    )
+    perm_commit = (
+        read_latest_checkpoint(cfg.permanent_root)
+        if cfg.permanent_root is not None
+        else None
+    )
+    if temp_commit is None and perm_commit is None:
+        return None
+    if perm_commit is not None and (
+        temp_commit is None or perm_commit.step >= temp_commit.step
+    ):
+        return CheckpointTier.PERMANENT, perm_commit
+    assert temp_commit is not None
+    return CheckpointTier.TEMPORARY, temp_commit
 
 
 def load_dcp_checkpoint(
