@@ -1,0 +1,63 @@
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[project]
+name = "bimamba-moe-h100-perf"
+version = "0.1.0"
+description = "H100 profiling, optimization benchmarks, and verification gates for Bi-Mamba-2 MoE"
+requires-python = ">=3.13,<3.14"
+dependencies = [
+    "marin-dna",
+    "einops>=0.8.0",
+    "marin-iris==0.2.532.dev50603826217",
+    "marin-rigging==0.2.532.dev50603826217",
+    "packaging>=24.0",
+    "safetensors>=0.4.0",
+    "torch==2.16.0",
+    "transformers>=4.50.0,<6",
+    "triton>=3.9,<3.10",
+    "wandb>=0.19.0",
+]
+
+[dependency-groups]
+dev = [
+    "mypy>=1.14.0",
+    "pytest>=8.0.0",
+    "ruff>=0.9.0",
+]
+
+[tool.uv]
+required-version = ">=0.11.31,<0.14"
+fork-strategy = "fewest"
+environments = [
+    "sys_platform == 'linux'",
+]
+override-dependencies = [
+    "marin-finelog==0.2.101.dev50424389447",
+    "httpx>=0.28.1,<1",
+]
+
+[[tool.uv.index]]
+name = "pytorch-cu132"
+url = "https://download.pytorch.org/whl/cu132"
+explicit = true
+
+[tool.uv.sources]
+marin-dna = { path = "../..", editable = true }
+torch = { index = "pytorch-cu132" }
+triton = { index = "pytorch-cu132" }
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/bimamba_perf"]
+
+[tool.mypy]
+files = "src/bimamba_perf"
+ignore_missing_imports = true
+
+[tool.ruff]
+line-length = 100
+src = ["src", "tests"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

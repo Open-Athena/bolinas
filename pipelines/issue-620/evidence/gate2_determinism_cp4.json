@@ -1,0 +1,21 @@
+{
+  "gate": "deterministic_replay",
+  "eligible_for_acceptance": true,
+  "git_sha": "fda0e08eb9c10bbb79d4fb0c35849e963278d3bf",
+  "staged_lock_sha256": "f533346298934a51a07027bd0a1c54b358d24b40c9e65f1de0217f0e97c1c101",
+  "staged_source_sha256": "4103aac92a6d48364db15dde22139aab88fb1f9836ee4c845bfb0bd51a6bc90f",
+  "data_prefix": "s3://marin-us-east-02a/MarinDNA/data/opengenome2/phase1-300b-v1",
+  "parallel": {
+    "dp": 2,
+    "cp": 4,
+    "ep": 8
+  },
+  "seq_len": 65536,
+  "global_batch_size": 2,
+  "steps_checked": 6,
+  "samples_verified": 12,
+  "post_scatter_slices_verified": 48,
+  "prefetch_vs_baseline_exact": true,
+  "distributed_vs_single_rank_exact": true,
+  "post_scatter_all_cp_ranks_exact": true
+}

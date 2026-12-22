@@ -1,0 +1,82 @@
+{
+  "mode": "resume_test",
+  "eligible_for_acceptance": true,
+  "git_sha": "f127707e7887c89be0ad1e01a842cec7e3b14270",
+  "staged_lock_sha256": "f533346298934a51a07027bd0a1c54b358d24b40c9e65f1de0217f0e97c1c101",
+  "staged_source_sha256": "7934ba2ba06a54ceab9f4f96a4846c285d3df83005e4aaf36f0a0607b7d06a81",
+  "data_prefix": "s3://marin-us-east-02a/MarinDNA/data/opengenome2/phase1-300b-v1",
+  "checkpoint_root": "s3://marin-us-east-08a/tmp/ttl=1d/mdna2-issue620-final-v3-resume/ckpt",
+  "wandb_url": "https://forge.coreweave.com/wandb/eric-czech/marin-dna-2/runs/mdna-exp620-v3-8h100-resume-ep8",
+  "wandb_verification": {
+    "wandb_run_path": "eric-czech/marin-dna-2/mdna-exp620-v3-8h100-resume-ep8",
+    "remote_history_rows": 120,
+    "local_history_rows": 120
+  },
+  "sigterm_preempted": true,
+  "committed_marker_step": 62,
+  "committed_marker_uri": "s3://marin-us-east-08a/tmp/ttl=1d/mdna2-issue620-final-v3-resume/ckpt/step_00000062",
+  "loaded_checkpoint_step": 62,
+  "loaded_checkpoint_uri": "s3://marin-us-east-08a/tmp/ttl=1d/mdna2-issue620-final-v3-resume/ckpt/step_00000062",
+  "phase1_final_step": 62,
+  "phase2_final_step": 120,
+  "total_steps_logged": 120,
+  "loss_before_resume": 1.3138678746239738,
+  "loss_after_resume": 1.3091155107338115,
+  "boundary_jump": 0.004752363890162314,
+  "max_pre_step_delta": 0.2764873692454288,
+  "smooth_loss_continuity": true,
+  "replay_fingerprints_exact": true,
+  "replay_fingerprints_verified": 928,
+  "boundary_trace": [
+    {
+      "step": 57,
+      "loss": 1.3189082110616739,
+      "bpb": 1.9027823354864113
+    },
+    {
+      "step": 58,
+      "loss": 1.327130467631875,
+      "bpb": 1.914644544265157
+    },
+    {
+      "step": 59,
+      "loss": 1.2928523332864739,
+      "bpb": 1.8651916498341212
+    },
+    {
+      "step": 60,
+      "loss": 1.290236036644807,
+      "bpb": 1.8614171316436938
+    },
+    {
+      "step": 61,
+      "loss": 1.3138678746239738,
+      "bpb": 1.8955106671033295
+    },
+    {
+      "step": 62,
+      "loss": 1.3091155107338115,
+      "bpb": 1.8886544552864923
+    },
+    {
+      "step": 63,
+      "loss": 1.296313906400629,
+      "bpb": 1.8701856441995874
+    },
+    {
+      "step": 64,
+      "loss": 1.2932475254561018,
+      "bpb": 1.8657617916174416
+    },
+    {
+      "step": 65,
+      "loss": 1.3074090322114418,
+      "bpb": 1.886192527184886
+    },
+    {
+      "step": 66,
+      "loss": 1.3100943642643526,
+      "bpb": 1.8900666424207606
+    }
+  ]
+}

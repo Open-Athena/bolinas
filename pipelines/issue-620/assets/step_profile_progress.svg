@@ -1,0 +1,169 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1140" height="486" viewBox="0 0 1140 486" role="img" aria-label="Bi-Mamba-2 MoE H100 training efficiency progress: baseline vs optimized">
+  <defs>
+    <style>
+      text { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif; }
+      .title { font-size: 16px; font-weight: 700; fill: #0f172a; }
+      .subtitle { font-size: 12px; fill: #64748b; }
+      .panel-title { font-size: 13px; font-weight: 700; fill: #0f172a; }
+      .panel-sub { font-size: 11px; fill: #64748b; }
+      .row-label { font-size: 11.5px; font-weight: 600; fill: #0f172a; }
+      .row-sub { font-size: 10px; fill: #64748b; }
+      .val-label { font-size: 10.5px; font-weight: 600; fill: #0f172a; }
+      .opt-label { font-size: 10.5px; font-weight: 700; fill: #047857; }
+      .axis-label { font-size: 10px; fill: #64748b; }
+      .legend-label { font-size: 11px; fill: #0f172a; }
+      .seg-label { font-size: 9.5px; font-weight: 600; fill: #ffffff; }
+      .tag-base { font-size: 9.5px; font-weight: 600; fill: #64748b; }
+      .tag-opt { font-size: 9.5px; font-weight: 700; fill: #047857; }
+    </style>
+  </defs>
+
+  <rect x="1" y="1" width="1138" height="484" rx="10" fill="#ffffff" stroke="#e2e8f0" stroke-width="1.5"/>
+
+  <text x="24" y="30" class="title">Bi-Mamba-2 MoE H100 Training Efficiency: Baseline vs. Optimized</text>
+  <text x="24" y="48" class="subtitle">Measured H100 throughput and phase attribution on OpenGenome2 Phase 1 (mdna2 #612 baseline vs. PR #621 optimized).</text>
+  <line x1="24" y1="60" x2="1116" y2="60" stroke="#e2e8f0" stroke-width="1"/>
+
+  <text x="24" y="82" class="panel-title">A. Step Time &amp; MFU Across Regimes (log ms, lower is faster)</text>
+  <text x="24" y="96" class="panel-sub">Dashed green line = 26.8 ms (100% H100 peak for Medium at 16k tok/GPU)</text>
+
+  <line x1="201.5" y1="110" x2="201.5" y2="414" stroke="#10b981" stroke-width="1.2" stroke-dasharray="3,3"/>
+  <text x="201.5" y="428" text-anchor="middle" class="axis-label" style="fill:#059669;font-weight:600">27ms</text>
+  <line x1="275.7" y1="110" x2="275.7" y2="414" stroke="#f1f5f9" stroke-width="1"/>
+  <text x="275.7" y="428" text-anchor="middle" class="axis-label">100ms</text>
+  <line x1="366.3" y1="110" x2="366.3" y2="414" stroke="#f1f5f9" stroke-width="1"/>
+  <text x="366.3" y="428" text-anchor="middle" class="axis-label">500ms</text>
+  <line x1="405.4" y1="110" x2="405.4" y2="414" stroke="#f1f5f9" stroke-width="1"/>
+  <text x="405.4" y="428" text-anchor="middle" class="axis-label">1s</text>
+  <line x1="496.0" y1="110" x2="496.0" y2="414" stroke="#f1f5f9" stroke-width="1"/>
+  <text x="496.0" y="428" text-anchor="middle" class="axis-label">5s</text>
+  <text x="24" y="130" class="row-label">1×H100 · d=512 · 8k</text>
+  <text x="24" y="144" class="row-sub">DP=1, EP=1 · AdamH</text>
+  <rect x="185" y="119" width="255.6" height="14" rx="3" fill="#94a3b8"/>
+  <text x="434.6" y="129.5" text-anchor="end" class="seg-label">1.87s · 0.22% MFU</text>
+  <rect x="185" y="136" width="67.3" height="14" rx="3" fill="#10b981"/>
+  <text x="258.3" y="146.5" class="opt-label">66ms · 6.10% MFU (28.3×)</text>
+  <text x="24" y="180" class="row-label">8×H100 · Med · 8k</text>
+  <text x="24" y="194" class="row-sub">DP=8, EP=1 · AdamH</text>
+  <rect x="185" y="169" width="319.5" height="14" rx="3" fill="#94a3b8"/>
+  <text x="498.5" y="179.5" text-anchor="end" class="seg-label">5.81s · 0.46% MFU</text>
+  <rect x="185" y="186" width="139.8" height="14" rx="3" fill="#10b981"/>
+  <text x="330.8" y="196.5" class="opt-label">239ms · 11.20% MFU (24.3×)</text>
+  <text x="24" y="230" class="row-label">8×H100 · Med · 8k</text>
+  <text x="24" y="244" class="row-sub">DP=8, EP=8 · AdamH</text>
+  <rect x="185" y="219" width="231.9" height="14" rx="3" fill="#94a3b8"/>
+  <text x="422.9" y="229.5" class="val-label">1.23s · 2.20% MFU</text>
+  <rect x="185" y="236" width="128.4" height="14" rx="3" fill="#10b981"/>
+  <text x="319.4" y="246.5" class="opt-label">195ms · 13.76% MFU (6.3×)</text>
+  <text x="24" y="280" class="row-label">8×H100 · Med · 8k</text>
+  <text x="24" y="294" class="row-sub">DP=8, EP=8 · MuonH</text>
+  <rect x="185" y="269" width="255.3" height="14" rx="3" fill="#94a3b8"/>
+  <text x="434.3" y="279.5" text-anchor="end" class="seg-label">1.86s · 1.44% MFU</text>
+  <rect x="185" y="286" width="134.2" height="14" rx="3" fill="#10b981"/>
+  <text x="325.2" y="296.5" class="opt-label">216ms · 12.40% MFU (8.6×)</text>
+  <text x="24" y="330" class="row-label">8×H100 · Med · 64k</text>
+  <text x="24" y="344" class="row-sub">CP=4 (EP=1 → EP=8)</text>
+  <rect x="185" y="319" width="326.5" height="14" rx="3" fill="#94a3b8"/>
+  <text x="505.5" y="329.5" text-anchor="end" class="seg-label">6.58s · 0.41% MFU</text>
+  <rect x="185" y="336" width="152.3" height="14" rx="3" fill="#10b981"/>
+  <text x="343.3" y="346.5" class="opt-label">299ms · 8.96% MFU (22.0×)</text>
+  <text x="24" y="380" class="row-label">32×H100 · Med · 8k</text>
+  <text x="24" y="394" class="row-sub">DP=32, EP=8 · AdamH</text>
+  <rect x="185" y="369" width="223.2" height="14" rx="3" fill="#94a3b8"/>
+  <text x="414.2" y="379.5" class="val-label">1.05s · 2.58% MFU</text>
+  <rect x="185" y="386" width="133.8" height="14" rx="3" fill="#10b981"/>
+  <text x="324.8" y="396.5" class="opt-label">215ms · 12.57% MFU (4.9×)</text>
+  <rect x="24" y="446" width="12" height="10" rx="2" fill="#94a3b8"/>
+  <text x="41" y="455" class="legend-label">Baseline (#612)</text>
+  <rect x="148" y="446" width="12" height="10" rx="2" fill="#10b981"/>
+  <text x="165" y="455" class="legend-label">Optimized (PR #621)</text>
+
+  <line x1="560" y1="72" x2="560" y2="466" stroke="#e2e8f0" stroke-width="1"/>
+  <text x="582" y="82" class="panel-title">B. Where Time Goes (Medium 8×H100, 8k, 16k tok/GPU)</text>
+  <text x="582" y="96" class="panel-sub">Share of step time by phase (ms annotated): baseline (top) vs. optimized (bottom)</text>
+
+  <rect x="582" y="106" width="10" height="10" rx="2" fill="#f59e0b"/>
+  <text x="596" y="115" class="legend-label">Data I/O</text>
+  <rect x="666" y="106" width="10" height="10" rx="2" fill="#3b82f6"/>
+  <text x="680" y="115" class="legend-label">Forward</text>
+  <rect x="744" y="106" width="10" height="10" rx="2" fill="#ef4444"/>
+  <text x="758" y="115" class="legend-label">Backward</text>
+  <rect x="828" y="106" width="10" height="10" rx="2" fill="#8b5cf6"/>
+  <text x="842" y="115" class="legend-label">Optim+Clip</text>
+  <rect x="926" y="106" width="10" height="10" rx="2" fill="#14b8a6"/>
+  <text x="940" y="115" class="legend-label">QB+Other</text>
+
+  <text x="582" y="142" class="row-label">EP=1 · AdamH (grouped_mm: 0 → active)</text>
+  <text x="582" y="165.5" class="tag-base">Base</text>
+  <rect x="616.0" y="150" width="32.0" height="22" fill="#f59e0b"/>
+  <text x="632.0" y="164.5" text-anchor="middle" class="seg-label">408</text>
+  <rect x="648.0" y="150" width="68.4" height="22" fill="#3b82f6"/>
+  <text x="682.2" y="164.5" text-anchor="middle" class="seg-label">872 ms</text>
+  <rect x="716.4" y="150" width="299.5" height="22" fill="#ef4444"/>
+  <text x="866.2" y="164.5" text-anchor="middle" class="seg-label">3,817 ms (73%)</text>
+  <rect x="1015.9" y="150" width="8.1" height="22" fill="#8b5cf6"/>
+  <rect x="1024.0" y="150" width="2.0" height="22" fill="#14b8a6"/>
+  <rect x="616" y="150" width="410" height="22" fill="none" stroke="#ffffff" stroke-width="0.6"/>
+  <text x="1034" y="165" class="val-label">5,224 ms</text>
+  <text x="582" y="191.5" class="tag-opt">Opt</text>
+  <rect x="616.0" y="176" width="0.6" height="22" fill="#f59e0b"/>
+  <rect x="616.6" y="176" width="113.8" height="22" fill="#3b82f6"/>
+  <text x="673.5" y="190.5" text-anchor="middle" class="seg-label">67 ms (28%)</text>
+  <rect x="730.5" y="176" width="257.3" height="22" fill="#ef4444"/>
+  <text x="859.1" y="190.5" text-anchor="middle" class="seg-label">151 ms (63%)</text>
+  <rect x="987.8" y="176" width="31.8" height="22" fill="#8b5cf6"/>
+  <text x="1003.7" y="190.5" text-anchor="middle" class="seg-label">19</text>
+  <rect x="1019.6" y="176" width="6.4" height="22" fill="#14b8a6"/>
+  <rect x="616" y="176" width="410" height="22" fill="none" stroke="#ffffff" stroke-width="0.6"/>
+  <text x="1034" y="191" class="opt-label">241 ms (21.7×)</text>
+  <text x="582" y="238" class="row-label">EP=8 · AdamH (grouped_mm: 0 → active)</text>
+  <text x="582" y="261.5" class="tag-base">Base</text>
+  <rect x="616.0" y="246" width="123.6" height="22" fill="#f59e0b"/>
+  <text x="677.8" y="260.5" text-anchor="middle" class="seg-label">390 ms (30%)</text>
+  <rect x="739.6" y="246" width="112.8" height="22" fill="#3b82f6"/>
+  <text x="795.9" y="260.5" text-anchor="middle" class="seg-label">356 ms (28%)</text>
+  <rect x="852.3" y="246" width="134.3" height="22" fill="#ef4444"/>
+  <text x="919.5" y="260.5" text-anchor="middle" class="seg-label">424 ms (33%)</text>
+  <rect x="986.7" y="246" width="32.0" height="22" fill="#8b5cf6"/>
+  <text x="1002.7" y="260.5" text-anchor="middle" class="seg-label">101</text>
+  <rect x="1018.7" y="246" width="7.3" height="22" fill="#14b8a6"/>
+  <rect x="616" y="246" width="410" height="22" fill="none" stroke="#ffffff" stroke-width="0.6"/>
+  <text x="1034" y="261" class="val-label">1,295 ms</text>
+  <text x="582" y="287.5" class="tag-opt">Opt</text>
+  <rect x="616.0" y="272" width="0.8" height="22" fill="#f59e0b"/>
+  <rect x="616.8" y="272" width="129.7" height="22" fill="#3b82f6"/>
+  <text x="681.6" y="286.5" text-anchor="middle" class="seg-label">60 ms (32%)</text>
+  <rect x="746.5" y="272" width="232.6" height="22" fill="#ef4444"/>
+  <text x="862.8" y="286.5" text-anchor="middle" class="seg-label">108 ms (57%)</text>
+  <rect x="979.1" y="272" width="39.0" height="22" fill="#8b5cf6"/>
+  <text x="998.6" y="286.5" text-anchor="middle" class="seg-label">18</text>
+  <rect x="1018.0" y="272" width="8.0" height="22" fill="#14b8a6"/>
+  <rect x="616" y="272" width="410" height="22" fill="none" stroke="#ffffff" stroke-width="0.6"/>
+  <text x="1034" y="287" class="opt-label">191 ms (6.8×)</text>
+  <text x="582" y="334" class="row-label">EP=8 · MuonH (grouped_mm: 0 → active)</text>
+  <text x="582" y="357.5" class="tag-base">Base</text>
+  <rect x="616.0" y="342" width="95.3" height="22" fill="#f59e0b"/>
+  <text x="663.6" y="356.5" text-anchor="middle" class="seg-label">411 ms</text>
+  <rect x="711.3" y="342" width="75.1" height="22" fill="#3b82f6"/>
+  <text x="748.8" y="356.5" text-anchor="middle" class="seg-label">324 ms</text>
+  <rect x="786.4" y="342" width="96.9" height="22" fill="#ef4444"/>
+  <text x="834.8" y="356.5" text-anchor="middle" class="seg-label">418 ms (24%)</text>
+  <rect x="883.2" y="342" width="137.4" height="22" fill="#8b5cf6"/>
+  <text x="952.0" y="356.5" text-anchor="middle" class="seg-label">593 ms (34%)</text>
+  <rect x="1020.7" y="342" width="5.3" height="22" fill="#14b8a6"/>
+  <rect x="616" y="342" width="410" height="22" fill="none" stroke="#ffffff" stroke-width="0.6"/>
+  <text x="1034" y="357" class="val-label">1,768 ms</text>
+  <text x="582" y="383.5" class="tag-opt">Opt</text>
+  <rect x="616.0" y="368" width="0.7" height="22" fill="#f59e0b"/>
+  <rect x="616.7" y="368" width="117.0" height="22" fill="#3b82f6"/>
+  <text x="675.2" y="382.5" text-anchor="middle" class="seg-label">62 ms (29%)</text>
+  <rect x="733.7" y="368" width="205.1" height="22" fill="#ef4444"/>
+  <text x="836.2" y="382.5" text-anchor="middle" class="seg-label">108 ms (50%)</text>
+  <rect x="938.8" y="368" width="79.3" height="22" fill="#8b5cf6"/>
+  <text x="978.5" y="382.5" text-anchor="middle" class="seg-label">42 ms</text>
+  <rect x="1018.1" y="368" width="7.9" height="22" fill="#14b8a6"/>
+  <rect x="616" y="368" width="410" height="22" fill="none" stroke="#ffffff" stroke-width="0.6"/>
+  <text x="1034" y="383" class="opt-label">217 ms (8.1×)</text>
+  <text x="582" y="446" class="axis-label">Optimized Data I/O is 0.4 ms (&lt;0.3% of step) and QB+Other is 3.7–4.2 ms across all 3 regimes.</text>
+  <text x="582" y="460" class="axis-label">Multi-batch (8×H100 EP=8 AdamH): 32k tok/GPU → 16.02% MFU (49.7 GB); 64k tok/GPU → 16.64% MFU (53.1 GB).</text>
+</svg>
