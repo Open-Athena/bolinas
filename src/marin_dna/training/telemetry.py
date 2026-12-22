@@ -9,6 +9,7 @@ from typing import Any
 
 from marin_dna.models.bimamba_moe.flops import FlopBreakdown
 from marin_dna.models.bimamba_moe.spec import BiMamba2MoeSpec
+from marin_dna.training.checkpoint_config import CheckpointConfig
 
 
 def compute_step_metrics(
@@ -78,6 +79,7 @@ def build_run_metadata(
     optimizer_name: str,
     seq_len: int,
     global_batch_tokens: int,
+    checkpoint: CheckpointConfig,
     git_sha: str,
     gpu_type: str,
     world_size: int,
@@ -103,6 +105,15 @@ def build_run_metadata(
             "optimizer": optimizer_name,
             "seq_len": seq_len,
             "global_batch_tokens": global_batch_tokens,
+        },
+        "checkpoint": {
+            "enabled": checkpoint.is_enabled,
+            "temporary_root": checkpoint.temporary_root,
+            "temporary_every": checkpoint.temporary_every,
+            "temporary_keep": checkpoint.temporary_keep,
+            "permanent_root": checkpoint.permanent_root,
+            "permanent_every": checkpoint.permanent_every,
+            "save_final": checkpoint.save_final,
         },
         "run": {
             "git_sha": git_sha,

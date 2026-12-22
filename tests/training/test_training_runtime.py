@@ -312,6 +312,7 @@ def test_training_dcp_checkpoint_resume_matches_uninterrupted_run(
     pytest.importorskip("transformers")
 
     from marin_dna.models.bimamba_moe.spec import BiMamba2MoeSpec
+    from marin_dna.training.checkpointing import CheckpointConfig
     from marin_dna.training.optimizers import HyperballOptimizerConfig, OptimizerKind
     from marin_dna.training.trainer import TrainRunConfig, run_training
 
@@ -338,15 +339,17 @@ def test_training_dcp_checkpoint_resume_matches_uninterrupted_run(
         TrainRunConfig(
             model_spec=spec,
             data_prefix=str(dataset_root),
-            checkpoint_root=str(tmp_path / "uninterrupted" / "ckpt"),
             metrics_path=uninterrupted_metrics,
+            checkpoint=CheckpointConfig(
+                temporary_root=str(tmp_path / "uninterrupted" / "ckpt"),
+                temporary_every=2,
+            ),
             optimizer=HyperballOptimizerConfig(
                 kind=OptimizerKind.ADAMH, learning_rate=1e-2
             ),
             seq_len=32,
             global_batch_size=2,
             total_steps=4,
-            checkpoint_every=2,
             bf16=False,
             deterministic_debug=True,
             record_replay_fingerprints=True,
@@ -360,15 +363,17 @@ def test_training_dcp_checkpoint_resume_matches_uninterrupted_run(
         TrainRunConfig(
             model_spec=spec,
             data_prefix=str(dataset_root),
-            checkpoint_root=ckpt_root,
             metrics_path=resumed_metrics,
+            checkpoint=CheckpointConfig(
+                temporary_root=ckpt_root,
+                temporary_every=2,
+            ),
             optimizer=HyperballOptimizerConfig(
                 kind=OptimizerKind.ADAMH, learning_rate=1e-2
             ),
             seq_len=32,
             global_batch_size=2,
             total_steps=4,
-            checkpoint_every=2,
             max_steps_this_invocation=2,
             bf16=False,
             deterministic_debug=True,
@@ -383,15 +388,17 @@ def test_training_dcp_checkpoint_resume_matches_uninterrupted_run(
         TrainRunConfig(
             model_spec=spec,
             data_prefix=str(dataset_root),
-            checkpoint_root=ckpt_root,
             metrics_path=resumed_metrics,
+            checkpoint=CheckpointConfig(
+                temporary_root=ckpt_root,
+                temporary_every=2,
+            ),
             optimizer=HyperballOptimizerConfig(
                 kind=OptimizerKind.ADAMH, learning_rate=1e-2
             ),
             seq_len=32,
             global_batch_size=2,
             total_steps=4,
-            checkpoint_every=2,
             bf16=False,
             deterministic_debug=True,
             record_replay_fingerprints=True,
@@ -458,6 +465,7 @@ def test_sigterm_preemption_saves_latest_checkpoint_and_resumes_cleanly(
     child_script = f"""
 from pathlib import Path
 from marin_dna.models.bimamba_moe.spec import BiMamba2MoeSpec
+from marin_dna.training.checkpointing import CheckpointConfig
 from marin_dna.training.optimizers import HyperballOptimizerConfig, OptimizerKind
 from marin_dna.training.trainer import TrainRunConfig, run_training
 
@@ -470,13 +478,15 @@ spec = BiMamba2MoeSpec(
 res = run_training(TrainRunConfig(
     model_spec=spec,
     data_prefix={str(ds)!r},
-    checkpoint_root={str(ckpt_root)!r},
     metrics_path=Path({str(metrics_path)!r}),
+    checkpoint=CheckpointConfig(
+        temporary_root={str(ckpt_root)!r},
+        temporary_every=100,
+    ),
     optimizer=HyperballOptimizerConfig(kind=OptimizerKind.ADAMH, learning_rate=1e-2),
     seq_len=32,
     global_batch_size=2,
     total_steps=40,
-    checkpoint_every=100,
     bf16=False,
     deterministic_debug=True,
     validate_dataset_schema=False,
@@ -508,6 +518,7 @@ Path({str(ready_file)!r}).write_text("ok", encoding="utf-8")
 
     # Resume in a separate process for remaining steps -> final_step == 40.
     from marin_dna.models.bimamba_moe.spec import BiMamba2MoeSpec
+    from marin_dna.training.checkpointing import CheckpointConfig
     from marin_dna.training.optimizers import HyperballOptimizerConfig, OptimizerKind
     from marin_dna.training.trainer import TrainRunConfig, run_training
 
@@ -531,15 +542,17 @@ Path({str(ready_file)!r}).write_text("ok", encoding="utf-8")
         TrainRunConfig(
             model_spec=spec,
             data_prefix=str(ds),
-            checkpoint_root=str(ckpt_root),
             metrics_path=metrics_path,
+            checkpoint=CheckpointConfig(
+                temporary_root=str(ckpt_root),
+                temporary_every=100,
+            ),
             optimizer=HyperballOptimizerConfig(
                 kind=OptimizerKind.ADAMH, learning_rate=1e-2
             ),
             seq_len=32,
             global_batch_size=2,
             total_steps=40,
-            checkpoint_every=100,
             bf16=False,
             deterministic_debug=True,
             validate_dataset_schema=False,
@@ -677,6 +690,10 @@ def test_rigging_storage_path_contract_for_s3_discovery_reading_and_dcp_staging(
         def __init__(self, uri: str) -> None:
             self._uri = str(uri).rstrip("/")
 
+        @property
+        def name(self) -> str:
+            return self._uri.rsplit("/", 1)[-1]
+
         def _local(self) -> Path:
             assert self._uri.startswith("s3://bucket/")
             return s3_root_dir / self._uri[len("s3://bucket/") :]
@@ -689,6 +706,9 @@ def test_rigging_storage_path_contract_for_s3_discovery_reading_and_dcp_staging(
 
         def exists(self) -> bool:
             return self._local().exists()
+
+        def isdir(self) -> bool:
+            return self._local().is_dir()
 
         def size(self) -> int:
             return int(self._local().stat().st_size)
@@ -709,6 +729,18 @@ def test_rigging_storage_path_contract_for_s3_discovery_reading_and_dcp_staging(
             p = self._local()
             p.parent.mkdir(parents=True, exist_ok=True)
             p.write_text(data, encoding="utf-8")
+
+        def ls(self) -> list["_FakeStoragePath"]:
+            local_dir = self._local()
+            return [
+                _FakeStoragePath(f"{self._uri}/{child.name}")
+                for child in sorted(local_dir.iterdir(), key=lambda p: p.name)
+            ]
+
+        def rmtree(self) -> None:
+            import shutil
+
+            shutil.rmtree(self._local())
 
         def walk(self):
             walk_uris.append(self._uri)
@@ -743,7 +775,7 @@ def test_rigging_storage_path_contract_for_s3_discovery_reading_and_dcp_staging(
     finally:
         sampler.close()
 
-    # Verify S3 DCP save + buffered node-once restore through the same locked fake.
+    # Verify S3 DCP save + rolling pruning + buffered node-once restore through the locked fake.
     spec = BiMamba2MoeSpec(
         vocab_size=64,
         hidden_size=64,
@@ -762,11 +794,15 @@ def test_rigging_storage_path_contract_for_s3_discovery_reading_and_dcp_staging(
     )
     m = BiMamba2MoeForMaskedLM(BiMamba2MoeConfig.from_spec(spec))
     opt = MarinHyperballOptimizer(m.named_parameters(), HyperballOptimizerConfig())
-    st = TrainingStateful(m, opt, step=7, total_tokens=448)
     ckpt_uri = "s3://bucket/ckpts"
-    save_dcp_checkpoint(st, ckpt_uri, git_sha="fakesha", rank=0)
+    for step_num, tok_count in ((3, 192), (5, 320), (7, 448)):
+        st = TrainingStateful(m, opt, step=step_num, total_tokens=tok_count)
+        save_dcp_checkpoint(st, ckpt_uri, git_sha="fakesha", rank=0, max_to_keep=2)
     commit = read_latest_checkpoint(ckpt_uri)
     assert commit is not None and commit.step == 7
+    assert not (s3_root_dir / "ckpts" / "step_00000003").exists()
+    assert (s3_root_dir / "ckpts" / "step_00000005").exists()
+    assert (s3_root_dir / "ckpts" / "step_00000007").exists()
 
     m2 = BiMamba2MoeForMaskedLM(BiMamba2MoeConfig.from_spec(spec))
     opt2 = MarinHyperballOptimizer(m2.named_parameters(), HyperballOptimizerConfig())
@@ -777,7 +813,7 @@ def test_rigging_storage_path_contract_for_s3_discovery_reading_and_dcp_staging(
         torch.testing.assert_close(v, m2.state_dict()[k], atol=0.0, rtol=0.0)
 
 
-def test_disable_checkpoint_writes_skips_ckpt_on_sigterm_and_keeps_fp32_masters(
+def test_disabled_checkpoint_mode_skips_ckpt_on_sigterm_and_keeps_fp32_masters(
     tmp_path: Path,
 ) -> None:
     pytest.importorskip("torch")
@@ -786,13 +822,13 @@ def test_disable_checkpoint_writes_skips_ckpt_on_sigterm_and_keeps_fp32_masters(
     import time
 
     ds = _write_synthetic_parquet_dataset(tmp_path / "ds")
-    ckpt_root = tmp_path / "ckpt_should_not_exist"
     metrics_path = tmp_path / "metrics.jsonl"
     repo_src = str(Path(__file__).resolve().parents[2] / "src")
 
     child_script = f"""
 from pathlib import Path
 from marin_dna.models.bimamba_moe.spec import BiMamba2MoeSpec
+from marin_dna.training.checkpointing import CheckpointConfig
 from marin_dna.training.optimizers import HyperballOptimizerConfig, OptimizerKind
 from marin_dna.training.trainer import TrainRunConfig, run_training
 
@@ -805,18 +841,18 @@ spec = BiMamba2MoeSpec(
 res = run_training(TrainRunConfig(
     model_spec=spec,
     data_prefix={str(ds)!r},
-    checkpoint_root={str(ckpt_root)!r},
     metrics_path=Path({str(metrics_path)!r}),
+    checkpoint=CheckpointConfig(),
     optimizer=HyperballOptimizerConfig(kind=OptimizerKind.ADAMH, learning_rate=1e-2),
     seq_len=32,
     global_batch_size=2,
     total_steps=40,
-    checkpoint_every=1,
-    disable_checkpoint_writes=True,
     bf16=True,
     validate_dataset_schema=False,
 ))
 assert res["preempted"] is True
+assert res["loaded_checkpoint_step"] is None
+assert res["loaded_checkpoint_tier"] is None
 """
     proc = subprocess.Popen(
         [sys.executable, "-c", child_script],
@@ -833,7 +869,10 @@ assert res["preempted"] is True
     proc.send_signal(signal.SIGTERM)
     _out, err = proc.communicate(timeout=20.0)
     assert proc.returncode == 0, err
-    assert not ckpt_root.exists()
+    assert [p.name for p in tmp_path.iterdir()] in (
+        ["ds", "metrics.jsonl"],
+        ["metrics.jsonl", "ds"],
+    )
 
 
 def test_watchdog_terminates_subprocess_even_when_stderr_is_closed() -> None:
@@ -942,6 +981,7 @@ def test_wandb_metadata_stays_in_config_only_and_metrics_are_prefixed(
 
     from marin_dna.models.bimamba_moe.flops import compute_flops
     from marin_dna.models.bimamba_moe.spec import BiMamba2MoeSpec
+    from marin_dna.training.checkpoint_config import CheckpointConfig
     from marin_dna.training.telemetry import (
         MetricsTracker,
         build_run_metadata,
@@ -950,6 +990,14 @@ def test_wandb_metadata_stays_in_config_only_and_metrics_are_prefixed(
 
     spec = BiMamba2MoeSpec()
     flops = compute_flops(spec)
+    ckpt_cfg = CheckpointConfig(
+        temporary_root="s3://bucket/run/tmp/",
+        permanent_root="s3://bucket/run/perm/",
+        temporary_every=25,
+        temporary_keep=2,
+        permanent_every=100,
+        save_final=True,
+    )
     metadata = build_run_metadata(
         model_spec=spec,
         flop_breakdown=flops,
@@ -959,14 +1007,24 @@ def test_wandb_metadata_stays_in_config_only_and_metrics_are_prefixed(
         optimizer_name="adamh",
         seq_len=64,
         global_batch_tokens=256,
+        checkpoint=ckpt_cfg,
         git_sha="deadbeef",
         gpu_type="NVIDIA H100 80GB HBM3",
         world_size=2,
     )
-    assert set(metadata.keys()) == {"model", "parallel", "train", "run"}
+    assert set(metadata.keys()) == {"model", "parallel", "train", "checkpoint", "run"}
     assert metadata["model"]["active_params"] > 0
     assert metadata["parallel"] == {"dp": 2, "cp": 1, "ep": 2, "world_size": 2}
     assert metadata["train"]["optimizer"] == "adamh"
+    assert metadata["checkpoint"] == {
+        "enabled": True,
+        "temporary_root": "s3://bucket/run/tmp",
+        "temporary_every": 25,
+        "temporary_keep": 2,
+        "permanent_root": "s3://bucket/run/perm",
+        "permanent_every": 100,
+        "save_final": True,
+    }
 
     captured: dict[str, object] = {}
 
@@ -1110,3 +1168,485 @@ def test_optimizer_step_computes_exact_global_and_unconstrained_norms(
     )
     # router_bias buffer (norm=200) must not pollute trainable weight_norm.
     assert stats.weight_norm < 50.0
+
+
+def test_two_tier_checkpoint_config_rejects_contradictions(tmp_path: Path) -> None:
+    from marin_dna.training.checkpoint_config import CheckpointConfig
+
+    with pytest.raises(ValueError, match="temporary_every > 0 requires temporary_root"):
+        CheckpointConfig(temporary_every=10)
+    with pytest.raises(ValueError, match="permanent_every > 0 requires permanent_root"):
+        CheckpointConfig(permanent_every=10)
+    with pytest.raises(ValueError, match="save_final=True requires permanent_root"):
+        CheckpointConfig(temporary_root=str(tmp_path / "tmp"), save_final=True)
+    with pytest.raises(ValueError, match="distinct, non-overlapping"):
+        CheckpointConfig(
+            temporary_root=str(tmp_path / "ckpt"),
+            permanent_root=str(tmp_path / "ckpt" / "perm"),
+        )
+    with pytest.raises(ValueError, match="distinct, non-overlapping"):
+        CheckpointConfig(
+            temporary_root="s3://bucket/run/ckpt/",
+            permanent_root="s3://bucket/run/ckpt",
+        )
+
+
+def test_two_tier_checkpoint_pruning_coincidence_and_retention(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    pytest.importorskip("torch")
+    pytest.importorskip("transformers")
+    import shutil
+
+    from marin_dna.models.bimamba_moe.spec import BiMamba2MoeSpec
+    from marin_dna.training.checkpointing import (
+        CheckpointConfig,
+        read_latest_checkpoint,
+    )
+    from marin_dna.training.optimizers import HyperballOptimizerConfig, OptimizerKind
+    from marin_dna.training.trainer import TrainRunConfig, run_training
+
+    ds = _write_synthetic_parquet_dataset(tmp_path / "ds")
+    temp_root = tmp_path / "ckpt_tmp"
+    perm_root = tmp_path / "ckpt_perm"
+    spec = BiMamba2MoeSpec(
+        vocab_size=64,
+        hidden_size=64,
+        num_hidden_layers=1,
+        num_heads=2,
+        head_dim=64,
+        expand=2,
+        d_state=16,
+        ngroups=1,
+        d_conv=4,
+        chunk_size=16,
+        num_experts=4,
+        num_experts_per_token=2,
+        moe_intermediate_size=64,
+        shared_expert_intermediate_size=64,
+    )
+
+    observed_commit_steps_at_prune: list[int] = []
+    real_rmtree = shutil.rmtree
+
+    def _checking_rmtree(path: object, *args: object, **kwargs: object) -> None:
+        commit = read_latest_checkpoint(str(temp_root))
+        assert commit is not None
+        observed_commit_steps_at_prune.append(commit.step)
+        assert Path(path) != Path(commit.checkpoint_uri)
+        real_rmtree(path, *args, **kwargs)  # type: ignore[arg-type]
+
+    monkeypatch.setattr(shutil, "rmtree", _checking_rmtree)
+
+    res = run_training(
+        TrainRunConfig(
+            model_spec=spec,
+            data_prefix=str(ds),
+            metrics_path=tmp_path / "metrics.jsonl",
+            checkpoint=CheckpointConfig(
+                temporary_root=str(temp_root),
+                permanent_root=str(perm_root),
+                temporary_every=1,
+                temporary_keep=2,
+                permanent_every=4,
+                save_final=True,
+            ),
+            optimizer=HyperballOptimizerConfig(
+                kind=OptimizerKind.ADAMH, learning_rate=1e-2
+            ),
+            seq_len=32,
+            global_batch_size=2,
+            total_steps=7,
+            bf16=False,
+            deterministic_debug=True,
+            validate_dataset_schema=False,
+        )
+    )
+    assert res["final_step"] == 7
+
+    # Steps 1, 2, 3, 5, 6 hit temporary (step 4 coincided with permanent_every=4;
+    # step 7 hit save_final=True). Keep=2 retains steps 5 and 6; prunes 1, 2, 3.
+    temp_dirs = sorted(p.name for p in temp_root.iterdir() if p.is_dir())
+    perm_dirs = sorted(p.name for p in perm_root.iterdir() if p.is_dir())
+    assert temp_dirs == ["step_00000005", "step_00000006"]
+    assert perm_dirs == ["step_00000004", "step_00000007"]
+    assert observed_commit_steps_at_prune == [3, 5, 6]
+
+    temp_latest = read_latest_checkpoint(str(temp_root))
+    perm_latest = read_latest_checkpoint(str(perm_root))
+    assert temp_latest is not None and temp_latest.step == 6
+    assert perm_latest is not None and perm_latest.step == 7
+
+
+def test_prune_checkpoint_history_never_deletes_active_latest(tmp_path: Path) -> None:
+    pytest.importorskip("torch")
+    from marin_dna.training.checkpointing import (
+        CheckpointCommit,
+        prune_checkpoint_history,
+    )
+
+    ckpt_root = tmp_path / "tmp_ckpt"
+    for step in (1, 2, 3, 9):
+        (ckpt_root / f"step_{step:08d}").mkdir(parents=True)
+    active = CheckpointCommit(
+        step=3,
+        checkpoint_uri=str(ckpt_root / "step_00000003"),
+        total_tokens=96,
+        total_flops=1.0,
+        git_sha="sha",
+        timestamp_unix=1.0,
+    )
+    (ckpt_root / "latest.json").write_text("{}", encoding="utf-8")
+
+    deleted = prune_checkpoint_history(str(ckpt_root), keep=1, active_commit=active)
+    assert sorted(Path(p).name for p in deleted) == ["step_00000001", "step_00000002"]
+    remaining = sorted(p.name for p in ckpt_root.iterdir())
+    # Active step_00000003, latest.json, and uncommitted higher-step dir stay intact.
+    assert remaining == ["latest.json", "step_00000003", "step_00000009"]
+
+
+def test_unified_resume_prefers_newer_step_and_permanent_on_tie(
+    tmp_path: Path,
+) -> None:
+    pytest.importorskip("torch")
+    pytest.importorskip("transformers")
+
+    from marin_dna.models.bimamba_moe.configuration_bimamba_moe import BiMamba2MoeConfig
+    from marin_dna.models.bimamba_moe.modeling_bimamba_moe import BiMamba2MoeForMaskedLM
+    from marin_dna.models.bimamba_moe.spec import BiMamba2MoeSpec
+    from marin_dna.training.checkpointing import (
+        CheckpointConfig,
+        TrainingStateful,
+        save_dcp_checkpoint,
+    )
+    from marin_dna.training.optimizers import (
+        HyperballOptimizerConfig,
+        MarinHyperballOptimizer,
+        OptimizerKind,
+    )
+    from marin_dna.training.trainer import TrainRunConfig, run_training
+
+    ds = _write_synthetic_parquet_dataset(tmp_path / "ds")
+    spec = BiMamba2MoeSpec(
+        vocab_size=64,
+        hidden_size=64,
+        num_hidden_layers=1,
+        num_heads=2,
+        head_dim=64,
+        expand=2,
+        d_state=16,
+        ngroups=1,
+        d_conv=4,
+        chunk_size=16,
+        num_experts=4,
+        num_experts_per_token=2,
+        moe_intermediate_size=64,
+        shared_expert_intermediate_size=64,
+    )
+
+    def _seed_checkpoint(root: Path, step: int) -> None:
+        m = BiMamba2MoeForMaskedLM(BiMamba2MoeConfig.from_spec(spec))
+        opt = MarinHyperballOptimizer(m.named_parameters(), HyperballOptimizerConfig())
+        st = TrainingStateful(m, opt, step=step, total_tokens=step * 64)
+        save_dcp_checkpoint(st, str(root), git_sha="seed", rank=0)
+
+    # 1. Newer temporary (3) beats older permanent (2).
+    temp_a = tmp_path / "case_a_tmp"
+    perm_a = tmp_path / "case_a_perm"
+    _seed_checkpoint(perm_a, 2)
+    _seed_checkpoint(temp_a, 3)
+    res_a = run_training(
+        TrainRunConfig(
+            model_spec=spec,
+            data_prefix=str(ds),
+            metrics_path=tmp_path / "metrics_a.jsonl",
+            checkpoint=CheckpointConfig(
+                temporary_root=str(temp_a),
+                permanent_root=str(perm_a),
+            ),
+            optimizer=HyperballOptimizerConfig(kind=OptimizerKind.ADAMH),
+            seq_len=32,
+            global_batch_size=2,
+            total_steps=4,
+            bf16=False,
+            validate_dataset_schema=False,
+        )
+    )
+    assert res_a["loaded_checkpoint_step"] == 3
+    assert res_a["loaded_checkpoint_tier"] == "temporary"
+    assert res_a["final_step"] == 4
+
+    # 2. Newer permanent (4) beats older temporary (2).
+    temp_b = tmp_path / "case_b_tmp"
+    perm_b = tmp_path / "case_b_perm"
+    _seed_checkpoint(temp_b, 2)
+    _seed_checkpoint(perm_b, 4)
+    res_b = run_training(
+        TrainRunConfig(
+            model_spec=spec,
+            data_prefix=str(ds),
+            metrics_path=tmp_path / "metrics_b.jsonl",
+            checkpoint=CheckpointConfig(
+                temporary_root=str(temp_b),
+                permanent_root=str(perm_b),
+            ),
+            optimizer=HyperballOptimizerConfig(kind=OptimizerKind.ADAMH),
+            seq_len=32,
+            global_batch_size=2,
+            total_steps=5,
+            bf16=False,
+            validate_dataset_schema=False,
+        )
+    )
+    assert res_b["loaded_checkpoint_step"] == 4
+    assert res_b["loaded_checkpoint_tier"] == "permanent"
+    assert res_b["final_step"] == 5
+
+    # 3. Tie at step 3 prefers permanent.
+    temp_c = tmp_path / "case_c_tmp"
+    perm_c = tmp_path / "case_c_perm"
+    _seed_checkpoint(temp_c, 3)
+    _seed_checkpoint(perm_c, 3)
+    res_c = run_training(
+        TrainRunConfig(
+            model_spec=spec,
+            data_prefix=str(ds),
+            metrics_path=tmp_path / "metrics_c.jsonl",
+            checkpoint=CheckpointConfig(
+                temporary_root=str(temp_c),
+                permanent_root=str(perm_c),
+            ),
+            optimizer=HyperballOptimizerConfig(kind=OptimizerKind.ADAMH),
+            seq_len=32,
+            global_batch_size=2,
+            total_steps=4,
+            bf16=False,
+            validate_dataset_schema=False,
+        )
+    )
+    assert res_c["loaded_checkpoint_step"] == 3
+    assert res_c["loaded_checkpoint_tier"] == "permanent"
+    assert res_c["final_step"] == 4
+
+
+def test_sigterm_falls_back_to_permanent_when_temporary_unconfigured(
+    tmp_path: Path,
+) -> None:
+    pytest.importorskip("torch")
+    pytest.importorskip("transformers")
+    import signal
+    import time
+
+    ds = _write_synthetic_parquet_dataset(tmp_path / "ds")
+    perm_root = tmp_path / "perm_ckpt"
+    metrics_path = tmp_path / "metrics.jsonl"
+    repo_src = str(Path(__file__).resolve().parents[2] / "src")
+
+    child_script = f"""
+from pathlib import Path
+from marin_dna.models.bimamba_moe.spec import BiMamba2MoeSpec
+from marin_dna.training.checkpointing import CheckpointConfig
+from marin_dna.training.optimizers import HyperballOptimizerConfig, OptimizerKind
+from marin_dna.training.trainer import TrainRunConfig, run_training
+
+spec = BiMamba2MoeSpec(
+    vocab_size=64, hidden_size=64, num_hidden_layers=1, num_heads=2,
+    head_dim=64, expand=2, d_state=16, ngroups=1, d_conv=4, chunk_size=16,
+    num_experts=4, num_experts_per_token=2, moe_intermediate_size=64,
+    shared_expert_intermediate_size=64,
+)
+res = run_training(TrainRunConfig(
+    model_spec=spec,
+    data_prefix={str(ds)!r},
+    metrics_path=Path({str(metrics_path)!r}),
+    checkpoint=CheckpointConfig(
+        permanent_root={str(perm_root)!r},
+        permanent_every=100,
+    ),
+    optimizer=HyperballOptimizerConfig(kind=OptimizerKind.ADAMH, learning_rate=1e-2),
+    seq_len=32,
+    global_batch_size=2,
+    total_steps=20,
+    bf16=False,
+    deterministic_debug=True,
+    validate_dataset_schema=False,
+))
+assert res["preempted"] is True
+assert 1 <= res["final_step"] < 20
+"""
+    proc = subprocess.Popen(
+        [sys.executable, "-c", child_script],
+        env={**os.environ, "PYTHONPATH": repo_src},
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        text=True,
+    )
+    deadline = time.monotonic() + 20.0
+    while not metrics_path.exists() and time.monotonic() < deadline:
+        assert proc.poll() is None, proc.communicate()
+        time.sleep(0.05)
+    assert metrics_path.exists()
+
+    proc.send_signal(signal.SIGTERM)
+    _stdout, stderr = proc.communicate(timeout=20.0)
+    assert proc.returncode == 0, stderr
+
+    latest = json.loads((perm_root / "latest.json").read_text(encoding="utf-8"))
+    stopped_step = int(latest["step"])
+    assert 1 <= stopped_step < 20
+
+    from marin_dna.models.bimamba_moe.spec import BiMamba2MoeSpec
+    from marin_dna.training.checkpointing import CheckpointConfig
+    from marin_dna.training.optimizers import HyperballOptimizerConfig, OptimizerKind
+    from marin_dna.training.trainer import TrainRunConfig, run_training
+
+    spec = BiMamba2MoeSpec(
+        vocab_size=64,
+        hidden_size=64,
+        num_hidden_layers=1,
+        num_heads=2,
+        head_dim=64,
+        expand=2,
+        d_state=16,
+        ngroups=1,
+        d_conv=4,
+        chunk_size=16,
+        num_experts=4,
+        num_experts_per_token=2,
+        moe_intermediate_size=64,
+        shared_expert_intermediate_size=64,
+    )
+    res2 = run_training(
+        TrainRunConfig(
+            model_spec=spec,
+            data_prefix=str(ds),
+            metrics_path=metrics_path,
+            checkpoint=CheckpointConfig(
+                permanent_root=str(perm_root),
+                permanent_every=100,
+            ),
+            optimizer=HyperballOptimizerConfig(
+                kind=OptimizerKind.ADAMH, learning_rate=1e-2
+            ),
+            seq_len=32,
+            global_batch_size=2,
+            total_steps=20,
+            bf16=False,
+            deterministic_debug=True,
+            validate_dataset_schema=False,
+        )
+    )
+    assert res2["loaded_checkpoint_step"] == stopped_step
+    assert res2["loaded_checkpoint_tier"] == "permanent"
+    assert res2["final_step"] == 20
+
+
+def _fsdp_two_tier_worker(
+    rank: int,
+    dp: int,
+    port: int,
+    ds_root: str,
+    temp_root: str,
+    perm_root: str,
+    metrics_file: str,
+    out_file: str,
+) -> None:
+    import dataclasses
+
+    import torch
+    import torch.distributed as dist
+
+    from marin_dna.backends.distributed import ParallelConfig
+    from marin_dna.models.bimamba_moe.spec import BiMamba2MoeSpec
+    from marin_dna.training.checkpointing import CheckpointConfig
+    from marin_dna.training.optimizers import HyperballOptimizerConfig, OptimizerKind
+    from marin_dna.training.trainer import TrainRunConfig, run_training
+
+    os.environ["MASTER_ADDR"] = "127.0.0.1"
+    os.environ["MASTER_PORT"] = str(port)
+    dist.init_process_group("gloo", rank=rank, world_size=dp)
+    try:
+        spec = BiMamba2MoeSpec(
+            vocab_size=64,
+            hidden_size=64,
+            num_hidden_layers=1,
+            num_heads=2,
+            head_dim=64,
+            expand=2,
+            d_state=16,
+            ngroups=1,
+            d_conv=4,
+            chunk_size=16,
+            num_experts=4,
+            num_experts_per_token=2,
+            moe_intermediate_size=64,
+            shared_expert_intermediate_size=64,
+        )
+        cfg = TrainRunConfig(
+            model_spec=spec,
+            data_prefix=ds_root,
+            metrics_path=Path(metrics_file),
+            parallel=ParallelConfig(dp=dp, cp=1, ep=1),
+            checkpoint=CheckpointConfig(
+                temporary_root=temp_root,
+                permanent_root=perm_root,
+                temporary_every=1,
+                temporary_keep=2,
+                permanent_every=4,
+                save_final=False,
+            ),
+            optimizer=HyperballOptimizerConfig(
+                kind=OptimizerKind.ADAMH, learning_rate=1e-2
+            ),
+            seq_len=32,
+            global_batch_size=dp,
+            total_steps=6,
+            bf16=False,
+            deterministic_debug=True,
+            validate_dataset_schema=False,
+        )
+        p1 = run_training(
+            dataclasses.replace(cfg, max_steps_this_invocation=5),
+        )
+        p2 = run_training(cfg)
+        if rank == 0:
+            torch.save({"p1": p1, "p2": p2}, out_file)
+    finally:
+        dist.destroy_process_group()
+
+
+def test_fsdp2_two_tier_rolling_pruning_and_resume(tmp_path: Path) -> None:
+    torch = pytest.importorskip("torch")
+    pytest.importorskip("transformers")
+    import torch.multiprocessing as mp
+
+    ds = _write_synthetic_parquet_dataset(tmp_path / "ds")
+    temp_root = tmp_path / "tmp_ckpt"
+    perm_root = tmp_path / "perm_ckpt"
+    out_file = tmp_path / "dist_res.pt"
+    mp.spawn(
+        _fsdp_two_tier_worker,
+        args=(
+            2,
+            _free_tcp_port(),
+            str(ds),
+            str(temp_root),
+            str(perm_root),
+            str(tmp_path / "metrics.jsonl"),
+            str(out_file),
+        ),
+        nprocs=2,
+        join=True,
+    )
+    res = torch.load(out_file, weights_only=False)
+    assert res["p1"]["final_step"] == 5
+    assert res["p2"]["loaded_checkpoint_step"] == 5
+    assert res["p2"]["loaded_checkpoint_tier"] == "temporary"
+    assert res["p2"]["final_step"] == 6
+    assert sorted(p.name for p in temp_root.iterdir() if p.is_dir()) == [
+        "step_00000005",
+        "step_00000006",
+    ]
+    assert sorted(p.name for p in perm_root.iterdir() if p.is_dir()) == [
+        "step_00000004"
+    ]
