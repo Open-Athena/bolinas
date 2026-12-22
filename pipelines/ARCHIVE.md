@@ -6,6 +6,15 @@ Inspect any entry: `git fetch origin <ref> && git show <ref>:<path>`
 
 ---
 
+## issue-611 · Bi-Mamba-2 MoE base model and H100 baseline
+
+- **Ref:** `refs/archive/issue-611` · **Commit:** [`5bae894f`](https://github.com/Open-Athena/marin-dna/tree/5bae894f049066232a4713198cad1c4e93262d19/pipelines/issue-611) · **PR:** `#612` · **Path:** `pipelines/issue-611/`
+- **Scope:** Primary `src/marin_dna/` + `tests/` merged on `mdna2`; secondary Iris H100 runner (`bimamba_bench`), lockfile, and receipts archived here. Medium config (`d=1024, L=11, nheads=32, E=256, k=4, d_ff=512, d_shared=1024`; `252,047,936` active / `4,612,026,944` total / `1,078,022,775` dense-equiv; `539,045,888` fwd / `1,617,137,664` train FLOPs/tok = `1.62 GFLOPs/tok`, `6.6%` SSD) benchmarked on `s3://marin-us-east-02a/MarinDNA/data/opengenome2/phase1-300b-v1/` with telemetry to `eric-czech/marin-dna-2`.
+- **Outputs:** W&B runs `odl4pvj8` (`8xH100 8k EP=1`), `lhw2840b` (`8xH100 8k EP=8`), `137viecd` (`8xH100 64k DP=2 CP=4 EP=1`), `60gfnl8y` (`32xH100 8k DP=32 EP=8`), `1lz7nyvz` (`AdamH`), `hlxg79m4` (`MuonH`); S3 DCP preemption checkpoint `s3://marin-us-east-08a/tmp/ttl=1d/mdna2-issue611-r4-resume/ckpt/step_00000203`.
+- **Implementation:** Isolated `pipelines/issue-611/uv.lock` (`torch==2.16.0+cu132`, `triton==3.9.0`, `transformers==5.27.1`, `wandb==0.32.0`, `marin-rigging==0.2.532.dev50603826217`, `marin-iris==0.2.532.dev50603826217`); Iris `--user eczech --priority batch --secret-behavior isolate --secret-ref secret/tasks/users/me/wandb` reading `/run/rigging/secrets/WANDB_API_KEY`; `8 CPU / 64GB` (1x H100) and `32 CPU / 256GB` (8x H100) per node; `WANDB_BASE_URL=https://api.forge.coreweave.com`.
+- **Quirks & gotchas:** Pre-warm Triton SSD/RMSNorm/compiled `conv1d` concurrently before `CP > 1` P2P (`ncclRecv` + Triton `do_bench` sync otherwise deadlocks); cast `logits.float()` before `F.cross_entropy(..., reduction="sum")` under BF16 `autocast` to avoid coarse BF16 loss quantization; pass `uv --python-preference only-managed` + `sysconfig.get_path("include")` fallback for `Python.h` on cold nodes; signal `torchrun` worker child PIDs during SIGTERM DCP resume testing (`torch.distributed.elastic` re-raises `SignalException(15)` if signaled on parent); enter `StoragePath.open("rb")` as a context manager for `pq.ParquetFile`; `iris_ctx()` uses `task_attempt` and `ResolvedEndpoint.url`.
+- **Verification:** `pytest` (124 root / 155 isolated / 33 GPU), `mypy` (35 + 3 files), `ruff`; exact artifacts in `pipelines/issue-611/evidence/{gate1_medium_parity,bench_8h100_8k_ep1,bench_8h100_8k_ep8,bench_8h100_64k_cp4,bench_32h100_8k_ep8,resume_8h100_ep8,wandb_smoke_adamh,wandb_smoke_muonh}.json` and `metrics_*.jsonl`.
+
 ## issue-609 · OpenGenome2 Phase 1 300B export
 
 - **Ref:** `refs/archive/issue-609` · **Commit:** [`d39b170e`](https://github.com/Open-Athena/marin-dna/tree/d39b170e7eacb415a335dada4442f5ea4eeb304e/pipelines/issue-609) · **PR:** `#610` · **Path:** `pipelines/issue-609/`
