@@ -1,0 +1,2254 @@
+{
+  "decontamination_rule": {
+    "covered_bp_ratio": 0.1,
+    "description": "Drop if covered_bp_90 / bp >= 0.10 or longest_hit_bp_90 >= 250",
+    "identity_pct": 90,
+    "longest_hit_bp": 250,
+    "name": "middle"
+  },
+  "downsample": {
+    "eukaryotic_genic_windows": {
+      "downsampled": true,
+      "exported_after_cap": 5000,
+      "surviving_before_cap": 6500,
+      "target_cap": 5000
+    },
+    "gtdb_v220_imgpr": {
+      "downsampled": true,
+      "exported_after_cap": 5000,
+      "surviving_before_cap": 12841,
+      "target_cap": 5000
+    },
+    "imgvr_untagged": {
+      "downsampled": true,
+      "exported_after_cap": 5000,
+      "surviving_before_cap": 9065,
+      "target_cap": 5000
+    },
+    "metagenomes": {
+      "downsampled": true,
+      "exported_after_cap": 5000,
+      "surviving_before_cap": 12719,
+      "target_cap": 5000
+    },
+    "mrna": {
+      "downsampled": true,
+      "exported_after_cap": 5000,
+      "surviving_before_cap": 9069,
+      "target_cap": 5000
+    },
+    "mrna_splice_promoter": {
+      "downsampled": true,
+      "exported_after_cap": 5000,
+      "surviving_before_cap": 8943,
+      "target_cap": 5000
+    },
+    "ncrna": {
+      "downsampled": true,
+      "exported_after_cap": 5000,
+      "surviving_before_cap": 8132,
+      "target_cap": 5000
+    },
+    "organelle": {
+      "downsampled": false,
+      "exported_after_cap": 171,
+      "surviving_before_cap": 171,
+      "target_cap": 5000
+    },
+    "promoters": {
+      "downsampled": false,
+      "exported_after_cap": 228,
+      "surviving_before_cap": 228,
+      "target_cap": 5000
+    }
+  },
+  "official_valid": {
+    "aggregate_bp_covered_pct": {
+      "50": 84.208665,
+      "70": 82.708797,
+      "71": 81.856184,
+      "72": 80.698809,
+      "73": 79.201769,
+      "74": 77.425196,
+      "75": 75.519013,
+      "76": 73.035513,
+      "77": 70.245504,
+      "78": 67.539136,
+      "79": 64.522465,
+      "80": 61.609254,
+      "81": 58.546181,
+      "82": 55.973979,
+      "83": 53.510571,
+      "84": 51.368179,
+      "85": 49.286655,
+      "86": 47.528668,
+      "87": 45.872895,
+      "88": 44.081804,
+      "89": 42.227095,
+      "90": 40.220518,
+      "91": 38.023644,
+      "92": 35.718124,
+      "93": 33.427585,
+      "94": 30.888466,
+      "95": 27.911897,
+      "96": 24.918602,
+      "97": 22.563442,
+      "98": 20.466956,
+      "99": 18.045337
+    },
+    "aggregate_rule_survival_rate": {
+      "middle": 0.32761,
+      "permissive": 0.664168,
+      "strict": 0.105452
+    },
+    "aggregate_weighting": "phase1_weighted",
+    "bp_weighted_bp_covered_pct": {
+      "50": 78.519698,
+      "70": 76.384168,
+      "71": 75.310522,
+      "72": 73.968713,
+      "73": 72.331294,
+      "74": 70.46792,
+      "75": 68.47949,
+      "76": 66.084282,
+      "77": 63.558452,
+      "78": 60.983013,
+      "79": 58.295255,
+      "80": 55.626541,
+      "81": 52.799991,
+      "82": 50.231586,
+      "83": 47.758091,
+      "84": 45.394288,
+      "85": 43.183121,
+      "86": 41.205081,
+      "87": 39.36029,
+      "88": 37.611635,
+      "89": 35.979182,
+      "90": 34.348514,
+      "91": 32.646176,
+      "92": 30.944201,
+      "93": 29.224222,
+      "94": 27.512025,
+      "95": 25.683943,
+      "96": 23.870485,
+      "97": 22.007102,
+      "98": 19.920075,
+      "99": 17.119627
+    },
+    "by_stratum": {
+      "eukaryotic_genic_windows": {
+        "bp_covered_pct": {
+          "50": 85.160923,
+          "70": 84.01643,
+          "71": 83.259675,
+          "72": 82.038509,
+          "73": 80.431607,
+          "74": 78.537051,
+          "75": 76.198224,
+          "76": 73.103158,
+          "77": 69.387042,
+          "78": 65.288018,
+          "79": 60.796621,
+          "80": 56.350505,
+          "81": 51.787522,
+          "82": 47.932226,
+          "83": 44.289287,
+          "84": 41.183,
+          "85": 38.319516,
+          "86": 35.985272,
+          "87": 33.977346,
+          "88": 32.251027,
+          "89": 30.492929,
+          "90": 28.743642,
+          "91": 26.685486,
+          "92": 24.352328,
+          "93": 21.841821,
+          "94": 18.869947,
+          "95": 15.129399,
+          "96": 11.630631,
+          "97": 8.431769,
+          "98": 6.315336,
+          "99": 5.042509
+        },
+        "candidate_bp": 9295214,
+        "candidate_windows": 1759,
+        "est_paired_diff_se_nats": 0.002741,
+        "est_single_model_se_nats": 0.010709,
+        "exported_bp": 2429215,
+        "exported_bp_share": 0.07787,
+        "exported_homologous_windows": 534,
+        "exported_novel_frac": 0.020183,
+        "exported_novel_windows": 11,
+        "exported_short_ge90_windows": 361,
+        "exported_windows": 545,
+        "rules": {
+          "middle": {
+            "drop_rate": 0.690165,
+            "dropped_windows": 1214,
+            "survival_rate": 0.309835,
+            "surviving_bp": 2429215,
+            "surviving_bp_rate": 0.26134,
+            "surviving_windows": 545
+          },
+          "permissive": {
+            "drop_rate": 0.181353,
+            "dropped_windows": 319,
+            "survival_rate": 0.818647,
+            "surviving_windows": 1440
+          },
+          "strict": {
+            "drop_rate": 0.957362,
+            "dropped_windows": 1684,
+            "survival_rate": 0.042638,
+            "surviving_windows": 75
+          }
+        },
+        "surviving_middle_novel_windows": 11,
+        "surviving_middle_short_ge90_windows": 361
+      },
+      "gtdb_v220_imgpr": {
+        "bp_covered_pct": {
+          "50": 91.486138,
+          "70": 89.782485,
+          "71": 88.552286,
+          "72": 87.005404,
+          "73": 84.855264,
+          "74": 82.091177,
+          "75": 79.872991,
+          "76": 76.497123,
+          "77": 72.676864,
+          "78": 70.001851,
+          "79": 66.676634,
+          "80": 63.844781,
+          "81": 60.745497,
+          "82": 58.63392,
+          "83": 56.743387,
+          "84": 55.485034,
+          "85": 53.980278,
+          "86": 52.753712,
+          "87": 51.343619,
+          "88": 48.756423,
+          "89": 45.606838,
+          "90": 41.690658,
+          "91": 36.986366,
+          "92": 32.387915,
+          "93": 28.380915,
+          "94": 23.861128,
+          "95": 18.738364,
+          "96": 12.845092,
+          "97": 10.482781,
+          "98": 8.430517,
+          "99": 5.102295
+        },
+        "candidate_bp": 1431395,
+        "candidate_windows": 208,
+        "est_paired_diff_se_nats": 0.008128,
+        "est_single_model_se_nats": 0.03175,
+        "exported_bp": 381752,
+        "exported_bp_share": 0.012237,
+        "exported_homologous_windows": 61,
+        "exported_novel_frac": 0.016129,
+        "exported_novel_windows": 1,
+        "exported_short_ge90_windows": 6,
+        "exported_windows": 62,
+        "rules": {
+          "middle": {
+            "drop_rate": 0.701923,
+            "dropped_windows": 146,
+            "survival_rate": 0.298077,
+            "surviving_bp": 381752,
+            "surviving_bp_rate": 0.266699,
+            "surviving_windows": 62
+          },
+          "permissive": {
+            "drop_rate": 0.269231,
+            "dropped_windows": 56,
+            "survival_rate": 0.730769,
+            "surviving_windows": 152
+          },
+          "strict": {
+            "drop_rate": 0.884615,
+            "dropped_windows": 184,
+            "survival_rate": 0.115385,
+            "surviving_windows": 24
+          }
+        },
+        "surviving_middle_novel_windows": 1,
+        "surviving_middle_short_ge90_windows": 6
+      },
+      "imgvr_untagged": {
+        "bp_covered_pct": {
+          "50": 76.67072,
+          "70": 75.008391,
+          "71": 74.466388,
+          "72": 73.688048,
+          "73": 72.707213,
+          "74": 71.717024,
+          "75": 69.78727,
+          "76": 68.387965,
+          "77": 66.897041,
+          "78": 65.820462,
+          "79": 64.761766,
+          "80": 62.808901,
+          "81": 61.613191,
+          "82": 60.316233,
+          "83": 58.978556,
+          "84": 57.759735,
+          "85": 56.650141,
+          "86": 55.964519,
+          "87": 55.540546,
+          "88": 54.783391,
+          "89": 53.497989,
+          "90": 51.683514,
+          "91": 51.17425,
+          "92": 50.236336,
+          "93": 48.818321,
+          "94": 45.889299,
+          "95": 43.444504,
+          "96": 41.40965,
+          "97": 38.789873,
+          "98": 35.600579,
+          "99": 31.309118
+        },
+        "candidate_bp": 363466,
+        "candidate_windows": 61,
+        "est_paired_diff_se_nats": 0.015085,
+        "est_single_model_se_nats": 0.058926,
+        "exported_bp": 106772,
+        "exported_bp_share": 0.003423,
+        "exported_homologous_windows": 18,
+        "exported_novel_frac": 0.0,
+        "exported_novel_windows": 0,
+        "exported_short_ge90_windows": 3,
+        "exported_windows": 18,
+        "rules": {
+          "middle": {
+            "drop_rate": 0.704918,
+            "dropped_windows": 43,
+            "survival_rate": 0.295082,
+            "surviving_bp": 106772,
+            "surviving_bp_rate": 0.293761,
+            "surviving_windows": 18
+          },
+          "permissive": {
+            "drop_rate": 0.540984,
+            "dropped_windows": 33,
+            "survival_rate": 0.459016,
+            "surviving_windows": 28
+          },
+          "strict": {
+            "drop_rate": 0.885246,
+            "dropped_windows": 54,
+            "survival_rate": 0.114754,
+            "surviving_windows": 7
+          }
+        },
+        "surviving_middle_novel_windows": 0,
+        "surviving_middle_short_ge90_windows": 3
+      },
+      "metagenomes": {
+        "bp_covered_pct": {
+          "50": 74.950571,
+          "70": 72.280226,
+          "71": 70.978137,
+          "72": 69.401578,
+          "73": 67.502048,
+          "74": 65.376725,
+          "75": 63.162845,
+          "76": 60.554256,
+          "77": 57.893398,
+          "78": 55.197534,
+          "79": 52.464187,
+          "80": 49.750352,
+          "81": 46.865307,
+          "82": 44.196561,
+          "83": 41.646973,
+          "84": 39.129501,
+          "85": 36.794639,
+          "86": 34.659846,
+          "87": 32.708138,
+          "88": 30.90201,
+          "89": 29.267347,
+          "90": 27.673176,
+          "91": 26.11332,
+          "92": 24.668434,
+          "93": 23.278062,
+          "94": 21.970028,
+          "95": 20.691486,
+          "96": 19.402833,
+          "97": 17.917738,
+          "98": 15.958231,
+          "99": 13.006933
+        },
+        "candidate_bp": 50494388,
+        "candidate_windows": 7000,
+        "est_paired_diff_se_nats": 0.001052,
+        "est_single_model_se_nats": 0.004111,
+        "exported_bp": 26393323,
+        "exported_bp_share": 0.846059,
+        "exported_homologous_windows": 3602,
+        "exported_novel_frac": 0.026223,
+        "exported_novel_windows": 97,
+        "exported_short_ge90_windows": 726,
+        "exported_windows": 3699,
+        "rules": {
+          "middle": {
+            "drop_rate": 0.471571,
+            "dropped_windows": 3301,
+            "survival_rate": 0.528429,
+            "surviving_bp": 26393323,
+            "surviving_bp_rate": 0.522698,
+            "surviving_windows": 3699
+          },
+          "permissive": {
+            "drop_rate": 0.249429,
+            "dropped_windows": 1746,
+            "survival_rate": 0.750571,
+            "surviving_windows": 5254
+          },
+          "strict": {
+            "drop_rate": 0.777714,
+            "dropped_windows": 5444,
+            "survival_rate": 0.222286,
+            "surviving_windows": 1556
+          }
+        },
+        "surviving_middle_novel_windows": 97,
+        "surviving_middle_short_ge90_windows": 726
+      },
+      "mrna": {
+        "bp_covered_pct": {
+          "50": 89.465425,
+          "70": 88.791763,
+          "71": 88.57281,
+          "72": 88.359598,
+          "73": 87.862368,
+          "74": 87.333679,
+          "75": 86.758268,
+          "76": 85.933565,
+          "77": 85.13052,
+          "78": 84.478375,
+          "79": 83.389211,
+          "80": 82.582852,
+          "81": 81.458495,
+          "82": 80.36541,
+          "83": 79.180702,
+          "84": 78.077676,
+          "85": 76.865056,
+          "86": 75.895474,
+          "87": 74.704091,
+          "88": 72.999796,
+          "89": 71.701901,
+          "90": 70.263514,
+          "91": 69.06401,
+          "92": 67.528678,
+          "93": 65.954513,
+          "94": 64.601541,
+          "95": 62.548163,
+          "96": 60.92933,
+          "97": 59.268162,
+          "98": 57.225986,
+          "99": 54.824924
+        },
+        "candidate_bp": 2142469,
+        "candidate_windows": 1016,
+        "est_paired_diff_se_nats": 0.004797,
+        "est_single_model_se_nats": 0.018738,
+        "exported_bp": 357762,
+        "exported_bp_share": 0.011468,
+        "exported_homologous_windows": 153,
+        "exported_novel_frac": 0.140449,
+        "exported_novel_windows": 25,
+        "exported_short_ge90_windows": 30,
+        "exported_windows": 178,
+        "rules": {
+          "middle": {
+            "drop_rate": 0.824803,
+            "dropped_windows": 838,
+            "survival_rate": 0.175197,
+            "surviving_bp": 357762,
+            "surviving_bp_rate": 0.166986,
+            "surviving_windows": 178
+          },
+          "permissive": {
+            "drop_rate": 0.705709,
+            "dropped_windows": 717,
+            "survival_rate": 0.294291,
+            "surviving_windows": 299
+          },
+          "strict": {
+            "drop_rate": 0.923228,
+            "dropped_windows": 938,
+            "survival_rate": 0.076772,
+            "surviving_windows": 78
+          }
+        },
+        "surviving_middle_novel_windows": 25,
+        "surviving_middle_short_ge90_windows": 30
+      },
+      "mrna_splice_promoter": {
+        "bp_covered_pct": {
+          "50": 85.725183,
+          "70": 85.291242,
+          "71": 85.145255,
+          "72": 84.798934,
+          "73": 84.568571,
+          "74": 84.226327,
+          "75": 83.698564,
+          "76": 83.120071,
+          "77": 82.570977,
+          "78": 81.948071,
+          "79": 81.279947,
+          "80": 80.537553,
+          "81": 79.663756,
+          "82": 78.970828,
+          "83": 78.062179,
+          "84": 77.237303,
+          "85": 76.166474,
+          "86": 75.220129,
+          "87": 74.185014,
+          "88": 73.09607,
+          "89": 71.932367,
+          "90": 70.769926,
+          "91": 69.617219,
+          "92": 68.345827,
+          "93": 66.944008,
+          "94": 65.647094,
+          "95": 64.125213,
+          "96": 62.411324,
+          "97": 60.532931,
+          "98": 58.599962,
+          "99": 56.484372
+        },
+        "candidate_bp": 3483190,
+        "candidate_windows": 6312,
+        "est_paired_diff_se_nats": 0.002084,
+        "est_single_model_se_nats": 0.008141,
+        "exported_bp": 510606,
+        "exported_bp_share": 0.016368,
+        "exported_homologous_windows": 669,
+        "exported_novel_frac": 0.290562,
+        "exported_novel_windows": 274,
+        "exported_short_ge90_windows": 69,
+        "exported_windows": 943,
+        "rules": {
+          "middle": {
+            "drop_rate": 0.850602,
+            "dropped_windows": 5369,
+            "survival_rate": 0.149398,
+            "surviving_bp": 510606,
+            "surviving_bp_rate": 0.146591,
+            "surviving_windows": 943
+          },
+          "permissive": {
+            "drop_rate": 0.730196,
+            "dropped_windows": 4609,
+            "survival_rate": 0.269804,
+            "surviving_windows": 1703
+          },
+          "strict": {
+            "drop_rate": 0.937262,
+            "dropped_windows": 5916,
+            "survival_rate": 0.062738,
+            "surviving_windows": 396
+          }
+        },
+        "surviving_middle_novel_windows": 274,
+        "surviving_middle_short_ge90_windows": 69
+      },
+      "ncrna": {
+        "bp_covered_pct": {
+          "50": 93.16288,
+          "70": 92.849427,
+          "71": 92.507075,
+          "72": 92.357998,
+          "73": 92.26986,
+          "74": 92.122222,
+          "75": 91.838453,
+          "76": 91.496624,
+          "77": 91.191932,
+          "78": 90.940594,
+          "79": 90.432034,
+          "80": 90.108643,
+          "81": 89.668867,
+          "82": 89.295914,
+          "83": 88.709154,
+          "84": 87.865695,
+          "85": 87.237089,
+          "86": 86.372576,
+          "87": 85.499432,
+          "88": 84.794588,
+          "89": 83.682661,
+          "90": 82.673517,
+          "91": 81.34229,
+          "92": 79.861333,
+          "93": 77.873907,
+          "94": 75.81129,
+          "95": 73.710619,
+          "96": 71.884693,
+          "97": 69.275593,
+          "98": 66.536116,
+          "99": 60.348525
+        },
+        "candidate_bp": 764708,
+        "candidate_windows": 1012,
+        "est_paired_diff_se_nats": 0.008477,
+        "est_single_model_se_nats": 0.033113,
+        "exported_bp": 36845,
+        "exported_bp_share": 0.001181,
+        "exported_homologous_windows": 33,
+        "exported_novel_frac": 0.421053,
+        "exported_novel_windows": 24,
+        "exported_short_ge90_windows": 2,
+        "exported_windows": 57,
+        "rules": {
+          "middle": {
+            "drop_rate": 0.943676,
+            "dropped_windows": 955,
+            "survival_rate": 0.056324,
+            "surviving_bp": 36845,
+            "surviving_bp_rate": 0.048182,
+            "surviving_windows": 57
+          },
+          "permissive": {
+            "drop_rate": 0.870553,
+            "dropped_windows": 881,
+            "survival_rate": 0.129447,
+            "surviving_windows": 131
+          },
+          "strict": {
+            "drop_rate": 0.969368,
+            "dropped_windows": 981,
+            "survival_rate": 0.030632,
+            "surviving_windows": 31
+          }
+        },
+        "surviving_middle_novel_windows": 24,
+        "surviving_middle_short_ge90_windows": 2
+      },
+      "organelle": {
+        "bp_covered_pct": {
+          "50": 87.172327,
+          "70": 86.434216,
+          "71": 85.977447,
+          "72": 85.484872,
+          "73": 84.937863,
+          "74": 84.139722,
+          "75": 83.349509,
+          "76": 82.511494,
+          "77": 81.510618,
+          "78": 80.501736,
+          "79": 79.380696,
+          "80": 78.074771,
+          "81": 76.680188,
+          "82": 75.003122,
+          "83": 73.301961,
+          "84": 71.599402,
+          "85": 70.13445,
+          "86": 68.840832,
+          "87": 67.132469,
+          "88": 65.425583,
+          "89": 64.02631,
+          "90": 62.367976,
+          "91": 59.789886,
+          "92": 56.622893,
+          "93": 52.936406,
+          "94": 49.581861,
+          "95": 46.281101,
+          "96": 43.014256,
+          "97": 39.722332,
+          "98": 36.051779,
+          "99": 31.690968
+        },
+        "candidate_bp": 3859718,
+        "candidate_windows": 544,
+        "est_paired_diff_se_nats": 0.005657,
+        "est_single_model_se_nats": 0.022097,
+        "exported_bp": 903725,
+        "exported_bp_share": 0.02897,
+        "exported_homologous_windows": 114,
+        "exported_novel_frac": 0.109375,
+        "exported_novel_windows": 14,
+        "exported_short_ge90_windows": 32,
+        "exported_windows": 128,
+        "rules": {
+          "middle": {
+            "drop_rate": 0.764706,
+            "dropped_windows": 416,
+            "survival_rate": 0.235294,
+            "surviving_bp": 903725,
+            "surviving_bp_rate": 0.234143,
+            "surviving_windows": 128
+          },
+          "permissive": {
+            "drop_rate": 0.553309,
+            "dropped_windows": 301,
+            "survival_rate": 0.446691,
+            "surviving_windows": 243
+          },
+          "strict": {
+            "drop_rate": 0.931985,
+            "dropped_windows": 507,
+            "survival_rate": 0.068015,
+            "surviving_windows": 37
+          }
+        },
+        "surviving_middle_novel_windows": 14,
+        "surviving_middle_short_ge90_windows": 32
+      },
+      "promoters": {
+        "bp_covered_pct": {
+          "50": 90.949333,
+          "70": 90.742333,
+          "71": 90.698333,
+          "72": 90.599167,
+          "73": 90.144167,
+          "74": 89.792833,
+          "75": 89.312833,
+          "76": 88.664833,
+          "77": 88.135667,
+          "78": 87.385667,
+          "79": 86.721667,
+          "80": 85.752667,
+          "81": 84.744333,
+          "82": 84.009,
+          "83": 82.918167,
+          "84": 82.031167,
+          "85": 80.980167,
+          "86": 79.724333,
+          "87": 78.357333,
+          "88": 76.912,
+          "89": 74.741833,
+          "90": 73.422167,
+          "91": 71.8545,
+          "92": 70.789833,
+          "93": 69.4745,
+          "94": 68.017167,
+          "95": 66.650667,
+          "96": 64.739333,
+          "97": 62.883167,
+          "98": 61.068333,
+          "99": 58.412
+        },
+        "candidate_bp": 600000,
+        "candidate_windows": 1000,
+        "est_paired_diff_se_nats": 0.005702,
+        "est_single_model_se_nats": 0.022272,
+        "exported_bp": 75600,
+        "exported_bp_share": 0.002423,
+        "exported_homologous_windows": 108,
+        "exported_novel_frac": 0.142857,
+        "exported_novel_windows": 18,
+        "exported_short_ge90_windows": 0,
+        "exported_windows": 126,
+        "rules": {
+          "middle": {
+            "drop_rate": 0.874,
+            "dropped_windows": 874,
+            "survival_rate": 0.126,
+            "surviving_bp": 75600,
+            "surviving_bp_rate": 0.126,
+            "surviving_windows": 126
+          },
+          "permissive": {
+            "drop_rate": 0.706,
+            "dropped_windows": 706,
+            "survival_rate": 0.294,
+            "surviving_windows": 294
+          },
+          "strict": {
+            "drop_rate": 0.963,
+            "dropped_windows": 963,
+            "survival_rate": 0.037,
+            "surviving_windows": 37
+          }
+        },
+        "surviving_middle_novel_windows": 18,
+        "surviving_middle_short_ge90_windows": 0
+      }
+    },
+    "cross_stratum_matrix_qcov50": {
+      "0.70": {
+        "eukaryotic_genic_windows": {
+          "eukaryotic_genic_windows": 60.528464,
+          "gtdb_v220_imgpr": 0.020404,
+          "metagenomes": 0.10202,
+          "mrna": 3.835952,
+          "mrna_splice_promoter": 7.529076,
+          "ncrna": 0.642726
+        },
+        "gtdb_v220_imgpr": {
+          "gtdb_v220_imgpr": 51.167582,
+          "metagenomes": 37.293956
+        },
+        "imgvr_untagged": {
+          "gtdb_v220_imgpr": 8.093995,
+          "imgvr_untagged": 55.874674,
+          "metagenomes": 9.138381
+        },
+        "metagenomes": {
+          "eukaryotic_genic_windows": 1.109804,
+          "gtdb_v220_imgpr": 21.703922,
+          "imgvr_untagged": 4.845098,
+          "metagenomes": 38.586275,
+          "mrna": 0.143137,
+          "mrna_splice_promoter": 0.217647,
+          "ncrna": 0.035294,
+          "organelle": 0.015686
+        },
+        "mrna": {
+          "eukaryotic_genic_windows": 14.622824,
+          "gtdb_v220_imgpr": 0.116054,
+          "metagenomes": 0.502901,
+          "mrna": 48.704062,
+          "mrna_splice_promoter": 21.005803,
+          "ncrna": 0.73501
+        },
+        "mrna_splice_promoter": {
+          "eukaryotic_genic_windows": 37.569746,
+          "gtdb_v220_imgpr": 0.037198,
+          "metagenomes": 0.297582,
+          "mrna": 19.082455,
+          "mrna_splice_promoter": 29.237446,
+          "ncrna": 1.016739,
+          "promoters": 0.012399
+        },
+        "ncrna": {
+          "eukaryotic_genic_windows": 9.684519,
+          "gtdb_v220_imgpr": 4.475422,
+          "imgvr_untagged": 0.073368,
+          "metagenomes": 3.961849,
+          "mrna": 4.181952,
+          "mrna_splice_promoter": 7.55686,
+          "ncrna": 59.721203,
+          "organelle": 1.100514
+        },
+        "organelle": {
+          "eukaryotic_genic_windows": 11.526639,
+          "gtdb_v220_imgpr": 0.128074,
+          "metagenomes": 6.659836,
+          "mrna": 1.997951,
+          "mrna_splice_promoter": 6.096311,
+          "ncrna": 3.560451,
+          "organelle": 53.483607
+        },
+        "promoters": {
+          "eukaryotic_genic_windows": 28.1,
+          "metagenomes": 2.0,
+          "mrna": 2.5,
+          "mrna_splice_promoter": 27.3,
+          "ncrna": 2.3,
+          "promoters": 24.2
+        }
+      },
+      "0.90": {
+        "eukaryotic_genic_windows": {
+          "eukaryotic_genic_windows": 14.129769,
+          "metagenomes": 0.040808,
+          "mrna": 2.825954,
+          "mrna_splice_promoter": 4.754132,
+          "ncrna": 0.234646
+        },
+        "gtdb_v220_imgpr": {
+          "gtdb_v220_imgpr": 26.991758,
+          "metagenomes": 14.56044
+        },
+        "imgvr_untagged": {
+          "gtdb_v220_imgpr": 7.310705,
+          "imgvr_untagged": 37.597911,
+          "metagenomes": 6.788512
+        },
+        "metagenomes": {
+          "eukaryotic_genic_windows": 0.388235,
+          "gtdb_v220_imgpr": 6.545098,
+          "imgvr_untagged": 3.788235,
+          "metagenomes": 16.037255,
+          "mrna": 0.062745,
+          "mrna_splice_promoter": 0.094118,
+          "ncrna": 0.019608,
+          "organelle": 0.001961
+        },
+        "mrna": {
+          "eukaryotic_genic_windows": 12.765957,
+          "metagenomes": 0.348162,
+          "mrna": 32.649903,
+          "mrna_splice_promoter": 18.568665,
+          "ncrna": 0.502901
+        },
+        "mrna_splice_promoter": {
+          "eukaryotic_genic_windows": 31.84129,
+          "metagenomes": 0.148791,
+          "mrna": 18.065716,
+          "mrna_splice_promoter": 23.955363,
+          "ncrna": 0.99194,
+          "promoters": 0.012399
+        },
+        "ncrna": {
+          "eukaryotic_genic_windows": 7.043287,
+          "gtdb_v220_imgpr": 4.108584,
+          "imgvr_untagged": 0.073368,
+          "metagenomes": 3.374908,
+          "mrna": 3.154806,
+          "mrna_splice_promoter": 6.162876,
+          "ncrna": 57.813646,
+          "organelle": 0.953778
+        },
+        "organelle": {
+          "eukaryotic_genic_windows": 10.9375,
+          "gtdb_v220_imgpr": 0.102459,
+          "metagenomes": 0.819672,
+          "mrna": 2.04918,
+          "mrna_splice_promoter": 5.968238,
+          "ncrna": 2.843238,
+          "organelle": 38.627049
+        },
+        "promoters": {
+          "eukaryotic_genic_windows": 19.7,
+          "metagenomes": 2.0,
+          "mrna": 1.9,
+          "mrna_splice_promoter": 20.6,
+          "ncrna": 2.0,
+          "promoters": 23.8
+        }
+      },
+      "0.95": {
+        "eukaryotic_genic_windows": {
+          "eukaryotic_genic_windows": 5.437666,
+          "metagenomes": 0.010202,
+          "mrna": 2.0404,
+          "mrna_splice_promoter": 3.029994,
+          "ncrna": 0.10202
+        },
+        "gtdb_v220_imgpr": {
+          "gtdb_v220_imgpr": 8.31044,
+          "metagenomes": 10.508242
+        },
+        "imgvr_untagged": {
+          "gtdb_v220_imgpr": 7.049608,
+          "imgvr_untagged": 29.765013,
+          "metagenomes": 6.266319
+        },
+        "metagenomes": {
+          "eukaryotic_genic_windows": 0.298039,
+          "gtdb_v220_imgpr": 4.643137,
+          "imgvr_untagged": 3.376471,
+          "metagenomes": 11.943137,
+          "mrna": 0.035294,
+          "mrna_splice_promoter": 0.080392,
+          "ncrna": 0.011765,
+          "organelle": 0.001961
+        },
+        "mrna": {
+          "eukaryotic_genic_windows": 11.914894,
+          "metagenomes": 0.309478,
+          "mrna": 26.073501,
+          "mrna_splice_promoter": 17.678917,
+          "ncrna": 0.425532
+        },
+        "mrna_splice_promoter": {
+          "eukaryotic_genic_windows": 27.34036,
+          "metagenomes": 0.024799,
+          "mrna": 19.752015,
+          "mrna_splice_promoter": 19.603224,
+          "ncrna": 1.078735
+        },
+        "ncrna": {
+          "eukaryotic_genic_windows": 5.502568,
+          "gtdb_v220_imgpr": 3.888481,
+          "imgvr_untagged": 0.073368,
+          "metagenomes": 2.641233,
+          "mrna": 1.907557,
+          "mrna_splice_promoter": 5.575935,
+          "ncrna": 54.292003,
+          "organelle": 0.880411
+        },
+        "organelle": {
+          "eukaryotic_genic_windows": 9.349385,
+          "gtdb_v220_imgpr": 0.076844,
+          "metagenomes": 0.48668,
+          "mrna": 2.126025,
+          "mrna_splice_promoter": 5.968238,
+          "ncrna": 2.843238,
+          "organelle": 24.692623
+        },
+        "promoters": {
+          "eukaryotic_genic_windows": 15.8,
+          "metagenomes": 2.1,
+          "mrna": 2.2,
+          "mrna_splice_promoter": 17.9,
+          "ncrna": 1.9,
+          "promoters": 24.4
+        }
+      }
+    },
+    "dataset": "official_valid",
+    "totals": {
+      "candidate_bp": 72434548,
+      "candidate_windows": 18912,
+      "est_paired_diff_se_nats": 0.000844,
+      "est_single_model_se_nats": 0.003295,
+      "exported_bp": 31195600,
+      "exported_homologous_windows": 5292,
+      "exported_novel_frac": 0.080612,
+      "exported_novel_windows": 464,
+      "exported_windows": 5756
+    }
+  },
+  "query_stats": {
+    "official_pool_stats": {
+      "eukaryotic_genic_windows": {
+        "exhausted": true,
+        "records": 10,
+        "selected_bp": 9295214,
+        "selected_windows": 1759,
+        "shards": 1,
+        "total_pool_bp": 9295214,
+        "total_pool_windows": 1759
+      },
+      "gtdb_v220_imgpr": {
+        "exhausted": true,
+        "records": 50,
+        "selected_bp": 1431395,
+        "selected_windows": 208,
+        "shards": 1,
+        "total_pool_bp": 1431395,
+        "total_pool_windows": 208
+      },
+      "imgvr_untagged": {
+        "exhausted": true,
+        "records": 50,
+        "selected_bp": 363466,
+        "selected_windows": 61,
+        "shards": 1,
+        "total_pool_bp": 363466,
+        "total_pool_windows": 61
+      },
+      "metagenomes": {
+        "exhausted": true,
+        "records": 1000,
+        "selected_bp": 50494388,
+        "selected_windows": 7000,
+        "shards": 1,
+        "total_pool_bp": 50494388,
+        "total_pool_windows": 7000
+      },
+      "mrna": {
+        "exhausted": true,
+        "records": 1000,
+        "selected_bp": 2142469,
+        "selected_windows": 1016,
+        "shards": 1,
+        "total_pool_bp": 2142469,
+        "total_pool_windows": 1016
+      },
+      "mrna_splice_promoter": {
+        "exhausted": true,
+        "records": 1000,
+        "selected_bp": 3483190,
+        "selected_windows": 6312,
+        "shards": 1,
+        "total_pool_bp": 3483190,
+        "total_pool_windows": 6312
+      },
+      "ncrna": {
+        "exhausted": true,
+        "records": 1000,
+        "selected_bp": 764708,
+        "selected_windows": 1012,
+        "shards": 1,
+        "total_pool_bp": 764708,
+        "total_pool_windows": 1012
+      },
+      "organelle": {
+        "exhausted": true,
+        "records": 100,
+        "selected_bp": 3859718,
+        "selected_windows": 544,
+        "shards": 1,
+        "total_pool_bp": 3859718,
+        "total_pool_windows": 544
+      },
+      "promoters": {
+        "exhausted": true,
+        "records": 1000,
+        "selected_bp": 600000,
+        "selected_windows": 1000,
+        "shards": 1,
+        "total_pool_bp": 600000,
+        "total_pool_windows": 1000
+      }
+    },
+    "official_tile_stats": {
+      "eukaryotic_genic_windows": {
+        "query_tiles": 9802,
+        "skipped_lt50_bp": 1382,
+        "skipped_lt50_tiles": 56
+      },
+      "gtdb_v220_imgpr": {
+        "query_tiles": 1456,
+        "skipped_lt50_bp": 179,
+        "skipped_lt50_tiles": 5
+      },
+      "imgvr_untagged": {
+        "query_tiles": 383,
+        "skipped_lt50_bp": 31,
+        "skipped_lt50_tiles": 2
+      },
+      "metagenomes": {
+        "query_tiles": 51000,
+        "skipped_lt50_bp": 0,
+        "skipped_lt50_tiles": 0
+      },
+      "mrna": {
+        "query_tiles": 2585,
+        "skipped_lt50_bp": 858,
+        "skipped_lt50_tiles": 35
+      },
+      "mrna_splice_promoter": {
+        "query_tiles": 8065,
+        "skipped_lt50_bp": 1011,
+        "skipped_lt50_tiles": 41
+      },
+      "ncrna": {
+        "query_tiles": 1363,
+        "skipped_lt50_bp": 458,
+        "skipped_lt50_tiles": 20
+      },
+      "organelle": {
+        "query_tiles": 3904,
+        "skipped_lt50_bp": 198,
+        "skipped_lt50_tiles": 8
+      },
+      "promoters": {
+        "query_tiles": 1000,
+        "skipped_lt50_bp": 0,
+        "skipped_lt50_tiles": 0
+      }
+    },
+    "sampled_pool_stats": {
+      "eukaryotic_genic_windows": {
+        "exhausted": false,
+        "records": 7373,
+        "selected_bp": 192144462,
+        "selected_windows": 30000,
+        "shards": 40,
+        "total_pool_bp": 1736840939,
+        "total_pool_windows": 270098
+      },
+      "gtdb_v220_imgpr": {
+        "exhausted": false,
+        "records": 43941,
+        "selected_bp": 132715580,
+        "selected_windows": 20000,
+        "shards": 34,
+        "total_pool_bp": 895299918,
+        "total_pool_windows": 135090
+      },
+      "imgvr_untagged": {
+        "exhausted": true,
+        "records": 10997,
+        "selected_bp": 149079709,
+        "selected_windows": 23463,
+        "shards": 4,
+        "total_pool_bp": 149079709,
+        "total_pool_windows": 23463
+      },
+      "metagenomes": {
+        "exhausted": false,
+        "records": 298466,
+        "selected_bp": 68213206,
+        "selected_windows": 20000,
+        "shards": 80,
+        "total_pool_bp": 1193485399,
+        "total_pool_windows": 350536
+      },
+      "mrna": {
+        "exhausted": false,
+        "records": 202723,
+        "selected_bp": 107073091,
+        "selected_windows": 50000,
+        "shards": 11,
+        "total_pool_bp": 447466778,
+        "total_pool_windows": 208796
+      },
+      "mrna_splice_promoter": {
+        "exhausted": false,
+        "records": 129046,
+        "selected_bp": 35337895,
+        "selected_windows": 60000,
+        "shards": 19,
+        "total_pool_bp": 446908084,
+        "total_pool_windows": 763773
+      },
+      "ncrna": {
+        "exhausted": true,
+        "records": 120217,
+        "selected_bp": 99362094,
+        "selected_windows": 122141,
+        "shards": 4,
+        "total_pool_bp": 99362094,
+        "total_pool_windows": 122141
+      },
+      "organelle": {
+        "exhausted": true,
+        "records": 278,
+        "selected_bp": 24840054,
+        "selected_windows": 3260,
+        "shards": 1,
+        "total_pool_bp": 24840054,
+        "total_pool_windows": 3260
+      },
+      "promoters": {
+        "exhausted": true,
+        "records": 1655,
+        "selected_bp": 993000,
+        "selected_windows": 1655,
+        "shards": 1,
+        "total_pool_bp": 993000,
+        "total_pool_windows": 1655
+      }
+    },
+    "sampled_tile_stats": {
+      "eukaryotic_genic_windows": {
+        "query_tiles": 197462,
+        "skipped_lt50_bp": 14096,
+        "skipped_lt50_tiles": 536
+      },
+      "gtdb_v220_imgpr": {
+        "query_tiles": 135645,
+        "skipped_lt50_bp": 6924,
+        "skipped_lt50_tiles": 288
+      },
+      "imgvr_untagged": {
+        "query_tiles": 154271,
+        "skipped_lt50_bp": 12972,
+        "skipped_lt50_tiles": 551
+      },
+      "metagenomes": {
+        "query_tiles": 76527,
+        "skipped_lt50_bp": 27667,
+        "skipped_lt50_tiles": 1102
+      },
+      "mrna": {
+        "query_tiles": 128935,
+        "skipped_lt50_bp": 55281,
+        "skipped_lt50_tiles": 2229
+      },
+      "mrna_splice_promoter": {
+        "query_tiles": 78383,
+        "skipped_lt50_bp": 11309,
+        "skipped_lt50_tiles": 456
+      },
+      "ncrna": {
+        "query_tiles": 171176,
+        "skipped_lt50_bp": 41645,
+        "skipped_lt50_tiles": 1744
+      },
+      "organelle": {
+        "query_tiles": 24968,
+        "skipped_lt50_bp": 280,
+        "skipped_lt50_tiles": 8
+      },
+      "promoters": {
+        "query_tiles": 1655,
+        "skipped_lt50_bp": 0,
+        "skipped_lt50_tiles": 0
+      }
+    }
+  },
+  "sampled_5b": {
+    "aggregate_bp_covered_pct": {
+      "50": 74.549205,
+      "70": 72.88213,
+      "71": 72.043458,
+      "72": 71.030199,
+      "73": 69.797034,
+      "74": 68.375021,
+      "75": 66.870198,
+      "76": 65.081464,
+      "77": 63.208841,
+      "78": 61.244955,
+      "79": 59.200653,
+      "80": 57.162665,
+      "81": 54.98506,
+      "82": 52.863735,
+      "83": 50.771458,
+      "84": 48.681414,
+      "85": 46.611099,
+      "86": 44.59362,
+      "87": 42.583955,
+      "88": 40.62893,
+      "89": 38.700603,
+      "90": 36.823106,
+      "91": 34.917743,
+      "92": 33.000414,
+      "93": 31.083209,
+      "94": 29.154571,
+      "95": 27.234408,
+      "96": 25.269676,
+      "97": 23.300517,
+      "98": 21.306826,
+      "99": 19.095296
+    },
+    "aggregate_rule_survival_rate": {
+      "middle": 0.384979,
+      "permissive": 0.6658,
+      "strict": 0.154192
+    },
+    "aggregate_weighting": "phase1_weighted",
+    "bp_weighted_bp_covered_pct": {
+      "50": 77.894229,
+      "70": 76.386249,
+      "71": 75.646642,
+      "72": 74.75791,
+      "73": 73.692475,
+      "74": 72.479956,
+      "75": 71.208935,
+      "76": 69.701869,
+      "77": 68.145162,
+      "78": 66.532531,
+      "79": 64.862891,
+      "80": 63.188882,
+      "81": 61.414632,
+      "82": 59.682662,
+      "83": 57.951844,
+      "84": 56.228224,
+      "85": 54.513518,
+      "86": 52.811769,
+      "87": 51.103053,
+      "88": 49.411228,
+      "89": 47.692782,
+      "90": 45.982883,
+      "91": 44.219309,
+      "92": 42.408421,
+      "93": 40.553112,
+      "94": 38.642898,
+      "95": 36.682306,
+      "96": 34.621825,
+      "97": 32.454667,
+      "98": 30.152972,
+      "99": 27.381092
+    },
+    "by_stratum": {
+      "eukaryotic_genic_windows": {
+        "bp_covered_pct": {
+          "50": 69.085391,
+          "70": 68.091291,
+          "71": 67.554866,
+          "72": 66.891791,
+          "73": 66.059398,
+          "74": 65.073729,
+          "75": 64.005868,
+          "76": 62.718789,
+          "77": 61.338802,
+          "78": 59.877037,
+          "79": 58.288741,
+          "80": 56.649879,
+          "81": 54.843036,
+          "82": 52.972899,
+          "83": 51.098337,
+          "84": 49.141476,
+          "85": 47.093346,
+          "86": 44.997905,
+          "87": 42.823343,
+          "88": 40.652187,
+          "89": 38.421483,
+          "90": 36.20199,
+          "91": 33.889092,
+          "92": 31.532715,
+          "93": 29.059602,
+          "94": 26.474848,
+          "95": 23.817506,
+          "96": 20.987048,
+          "97": 18.231311,
+          "98": 15.640757,
+          "99": 13.249039
+        },
+        "candidate_bp": 192144462,
+        "candidate_windows": 30000,
+        "est_paired_diff_se_nats": 0.000905,
+        "est_single_model_se_nats": 0.003536,
+        "exported_bp": 25604357,
+        "exported_bp_share": 0.205481,
+        "exported_homologous_windows": 4685,
+        "exported_novel_frac": 0.063,
+        "exported_novel_windows": 315,
+        "exported_short_ge90_windows": 2822,
+        "exported_windows": 5000,
+        "rules": {
+          "middle": {
+            "drop_rate": 0.783333,
+            "dropped_windows": 23500,
+            "survival_rate": 0.216667,
+            "surviving_bp": 33176071,
+            "surviving_bp_rate": 0.172662,
+            "surviving_windows": 6500
+          },
+          "permissive": {
+            "drop_rate": 0.340733,
+            "dropped_windows": 10222,
+            "survival_rate": 0.659267,
+            "surviving_windows": 19778
+          },
+          "strict": {
+            "drop_rate": 0.931433,
+            "dropped_windows": 27943,
+            "survival_rate": 0.068567,
+            "surviving_windows": 2057
+          }
+        },
+        "surviving_middle_novel_windows": 407,
+        "surviving_middle_short_ge90_windows": 3637
+      },
+      "gtdb_v220_imgpr": {
+        "bp_covered_pct": {
+          "50": 75.228054,
+          "70": 72.124772,
+          "71": 70.622636,
+          "72": 68.801917,
+          "73": 66.582366,
+          "74": 64.059995,
+          "75": 61.417136,
+          "76": 58.20785,
+          "77": 54.920373,
+          "78": 51.490075,
+          "79": 48.018264,
+          "80": 44.60641,
+          "81": 41.114543,
+          "82": 37.863047,
+          "83": 34.693939,
+          "84": 31.721168,
+          "85": 28.943189,
+          "86": 26.307988,
+          "87": 23.838818,
+          "88": 21.491963,
+          "89": 19.234745,
+          "90": 17.124304,
+          "91": 15.09302,
+          "92": 13.073786,
+          "93": 11.165238,
+          "94": 9.342565,
+          "95": 7.661335,
+          "96": 6.122227,
+          "97": 4.790224,
+          "98": 3.743599,
+          "99": 2.785192
+        },
+        "candidate_bp": 132715580,
+        "candidate_windows": 20000,
+        "est_paired_diff_se_nats": 0.000905,
+        "est_single_model_se_nats": 0.003536,
+        "exported_bp": 32621051,
+        "exported_bp_share": 0.261792,
+        "exported_homologous_windows": 4916,
+        "exported_novel_frac": 0.0168,
+        "exported_novel_windows": 84,
+        "exported_short_ge90_windows": 1200,
+        "exported_windows": 5000,
+        "rules": {
+          "middle": {
+            "drop_rate": 0.35795,
+            "dropped_windows": 7159,
+            "survival_rate": 0.64205,
+            "surviving_bp": 84074489,
+            "surviving_bp_rate": 0.633494,
+            "surviving_windows": 12841
+          },
+          "permissive": {
+            "drop_rate": 0.1059,
+            "dropped_windows": 2118,
+            "survival_rate": 0.8941,
+            "surviving_windows": 17882
+          },
+          "strict": {
+            "drop_rate": 0.75835,
+            "dropped_windows": 15167,
+            "survival_rate": 0.24165,
+            "surviving_windows": 4833
+          }
+        },
+        "surviving_middle_novel_windows": 256,
+        "surviving_middle_short_ge90_windows": 3045
+      },
+      "imgvr_untagged": {
+        "bp_covered_pct": {
+          "50": 72.981664,
+          "70": 70.751924,
+          "71": 69.717012,
+          "72": 68.531529,
+          "73": 67.200818,
+          "74": 65.766497,
+          "75": 64.333816,
+          "76": 62.718983,
+          "77": 61.140472,
+          "78": 59.619999,
+          "79": 58.123059,
+          "80": 56.628459,
+          "81": 55.119978,
+          "82": 53.652308,
+          "83": 52.166675,
+          "84": 50.728464,
+          "85": 49.307993,
+          "86": 47.86976,
+          "87": 46.425374,
+          "88": 44.971498,
+          "89": 43.38821,
+          "90": 41.711501,
+          "91": 39.929515,
+          "92": 38.018538,
+          "93": 35.980365,
+          "94": 33.833095,
+          "95": 31.543918,
+          "96": 29.090487,
+          "97": 26.431254,
+          "98": 23.55771,
+          "99": 20.226463
+        },
+        "candidate_bp": 149079709,
+        "candidate_windows": 23463,
+        "est_paired_diff_se_nats": 0.000905,
+        "est_single_model_se_nats": 0.003536,
+        "exported_bp": 31879216,
+        "exported_bp_share": 0.255839,
+        "exported_homologous_windows": 4578,
+        "exported_novel_frac": 0.0844,
+        "exported_novel_windows": 422,
+        "exported_short_ge90_windows": 635,
+        "exported_windows": 5000,
+        "rules": {
+          "middle": {
+            "drop_rate": 0.613647,
+            "dropped_windows": 14398,
+            "survival_rate": 0.386353,
+            "surviving_bp": 57629927,
+            "surviving_bp_rate": 0.386571,
+            "surviving_windows": 9065
+          },
+          "permissive": {
+            "drop_rate": 0.40225,
+            "dropped_windows": 9438,
+            "survival_rate": 0.59775,
+            "surviving_windows": 14025
+          },
+          "strict": {
+            "drop_rate": 0.746537,
+            "dropped_windows": 17516,
+            "survival_rate": 0.253463,
+            "surviving_windows": 5947
+          }
+        },
+        "surviving_middle_novel_windows": 788,
+        "surviving_middle_short_ge90_windows": 1117
+      },
+      "metagenomes": {
+        "bp_covered_pct": {
+          "50": 71.025907,
+          "70": 68.528711,
+          "71": 67.266986,
+          "72": 65.77595,
+          "73": 63.979708,
+          "74": 61.911161,
+          "75": 59.73474,
+          "76": 57.220929,
+          "77": 54.566561,
+          "78": 51.800047,
+          "79": 48.95539,
+          "80": 46.206893,
+          "81": 43.261368,
+          "82": 40.451877,
+          "83": 37.768172,
+          "84": 35.11529,
+          "85": 32.569863,
+          "86": 30.237013,
+          "87": 28.007827,
+          "88": 25.94166,
+          "89": 24.080021,
+          "90": 22.340788,
+          "91": 20.612042,
+          "92": 18.953378,
+          "93": 17.433346,
+          "94": 16.045696,
+          "95": 14.752572,
+          "96": 13.484854,
+          "97": 12.131484,
+          "98": 10.476876,
+          "99": 8.084207
+        },
+        "candidate_bp": 68213206,
+        "candidate_windows": 20000,
+        "est_paired_diff_se_nats": 0.000905,
+        "est_single_model_se_nats": 0.003536,
+        "exported_bp": 15747102,
+        "exported_bp_share": 0.126374,
+        "exported_homologous_windows": 4571,
+        "exported_novel_frac": 0.0858,
+        "exported_novel_windows": 429,
+        "exported_short_ge90_windows": 1341,
+        "exported_windows": 5000,
+        "rules": {
+          "middle": {
+            "drop_rate": 0.36405,
+            "dropped_windows": 7281,
+            "survival_rate": 0.63595,
+            "surviving_bp": 39735597,
+            "surviving_bp_rate": 0.582521,
+            "surviving_windows": 12719
+          },
+          "permissive": {
+            "drop_rate": 0.15035,
+            "dropped_windows": 3007,
+            "survival_rate": 0.84965,
+            "surviving_windows": 16993
+          },
+          "strict": {
+            "drop_rate": 0.7233,
+            "dropped_windows": 14466,
+            "survival_rate": 0.2767,
+            "surviving_windows": 5534
+          }
+        },
+        "surviving_middle_novel_windows": 1134,
+        "surviving_middle_short_ge90_windows": 3361
+      },
+      "mrna": {
+        "bp_covered_pct": {
+          "50": 89.116503,
+          "70": 88.46764,
+          "71": 88.16838,
+          "72": 87.796725,
+          "73": 87.351063,
+          "74": 86.851753,
+          "75": 86.295367,
+          "76": 85.636937,
+          "77": 84.953347,
+          "78": 84.210387,
+          "79": 83.37687,
+          "80": 82.517216,
+          "81": 81.544567,
+          "82": 80.57636,
+          "83": 79.549522,
+          "84": 78.436402,
+          "85": 77.296069,
+          "86": 76.08012,
+          "87": 74.797277,
+          "88": 73.422384,
+          "89": 72.018998,
+          "90": 70.597436,
+          "91": 69.116988,
+          "92": 67.636852,
+          "93": 66.110083,
+          "94": 64.53109,
+          "95": 62.869043,
+          "96": 61.162732,
+          "97": 59.32168,
+          "98": 57.29137,
+          "99": 54.822103
+        },
+        "candidate_bp": 107073091,
+        "candidate_windows": 50000,
+        "est_paired_diff_se_nats": 0.000905,
+        "est_single_model_se_nats": 0.003536,
+        "exported_bp": 9181154,
+        "exported_bp_share": 0.073681,
+        "exported_homologous_windows": 4228,
+        "exported_novel_frac": 0.1544,
+        "exported_novel_windows": 772,
+        "exported_short_ge90_windows": 811,
+        "exported_windows": 5000,
+        "rules": {
+          "middle": {
+            "drop_rate": 0.81862,
+            "dropped_windows": 40931,
+            "survival_rate": 0.18138,
+            "surviving_bp": 16765013,
+            "surviving_bp_rate": 0.156575,
+            "surviving_windows": 9069
+          },
+          "permissive": {
+            "drop_rate": 0.69302,
+            "dropped_windows": 34651,
+            "survival_rate": 0.30698,
+            "surviving_windows": 15349
+          },
+          "strict": {
+            "drop_rate": 0.92236,
+            "dropped_windows": 46118,
+            "survival_rate": 0.07764,
+            "surviving_windows": 3882
+          }
+        },
+        "surviving_middle_novel_windows": 1431,
+        "surviving_middle_short_ge90_windows": 1466
+      },
+      "mrna_splice_promoter": {
+        "bp_covered_pct": {
+          "50": 84.826428,
+          "70": 84.400064,
+          "71": 84.167727,
+          "72": 83.861984,
+          "73": 83.504634,
+          "74": 83.069668,
+          "75": 82.618634,
+          "76": 82.064846,
+          "77": 81.48937,
+          "78": 80.843553,
+          "79": 80.17473,
+          "80": 79.429205,
+          "81": 78.597678,
+          "82": 77.783733,
+          "83": 76.889087,
+          "84": 75.940502,
+          "85": 74.925363,
+          "86": 73.921288,
+          "87": 72.788074,
+          "88": 71.67627,
+          "89": 70.463674,
+          "90": 69.218005,
+          "91": 67.964376,
+          "92": 66.608104,
+          "93": 65.234519,
+          "94": 63.772488,
+          "95": 62.333888,
+          "96": 60.905792,
+          "97": 59.315197,
+          "98": 57.522057,
+          "99": 55.478972
+        },
+        "candidate_bp": 35337895,
+        "candidate_windows": 60000,
+        "est_paired_diff_se_nats": 0.000905,
+        "est_single_model_se_nats": 0.003536,
+        "exported_bp": 3103079,
+        "exported_bp_share": 0.024903,
+        "exported_homologous_windows": 3579,
+        "exported_novel_frac": 0.2842,
+        "exported_novel_windows": 1421,
+        "exported_short_ge90_windows": 431,
+        "exported_windows": 5000,
+        "rules": {
+          "middle": {
+            "drop_rate": 0.85095,
+            "dropped_windows": 51057,
+            "survival_rate": 0.14905,
+            "surviving_bp": 5647846,
+            "surviving_bp_rate": 0.159824,
+            "surviving_windows": 8943
+          },
+          "permissive": {
+            "drop_rate": 0.726267,
+            "dropped_windows": 43576,
+            "survival_rate": 0.273733,
+            "surviving_windows": 16424
+          },
+          "strict": {
+            "drop_rate": 0.935317,
+            "dropped_windows": 56119,
+            "survival_rate": 0.064683,
+            "surviving_windows": 3881
+          }
+        },
+        "surviving_middle_novel_windows": 2527,
+        "surviving_middle_short_ge90_windows": 768
+      },
+      "ncrna": {
+        "bp_covered_pct": {
+          "50": 91.055142,
+          "70": 90.78074,
+          "71": 90.642632,
+          "72": 90.449753,
+          "73": 90.213582,
+          "74": 89.913411,
+          "75": 89.601679,
+          "76": 89.20544,
+          "77": 88.777291,
+          "78": 88.329895,
+          "79": 87.84123,
+          "80": 87.334697,
+          "81": 86.779468,
+          "82": 86.195702,
+          "83": 85.564162,
+          "84": 84.928049,
+          "85": 84.234284,
+          "86": 83.520353,
+          "87": 82.734536,
+          "88": 81.924539,
+          "89": 81.004273,
+          "90": 80.042321,
+          "91": 78.950561,
+          "92": 77.751058,
+          "93": 76.449563,
+          "94": 74.987654,
+          "95": 73.342275,
+          "96": 71.3793,
+          "97": 68.820969,
+          "98": 65.560405,
+          "99": 60.451355
+        },
+        "candidate_bp": 99362094,
+        "candidate_windows": 122141,
+        "est_paired_diff_se_nats": 0.000905,
+        "est_single_model_se_nats": 0.003536,
+        "exported_bp": 5089422,
+        "exported_bp_share": 0.040844,
+        "exported_homologous_windows": 3324,
+        "exported_novel_frac": 0.3352,
+        "exported_novel_windows": 1676,
+        "exported_short_ge90_windows": 548,
+        "exported_windows": 5000,
+        "rules": {
+          "middle": {
+            "drop_rate": 0.933421,
+            "dropped_windows": 114009,
+            "survival_rate": 0.066579,
+            "surviving_bp": 8403989,
+            "surviving_bp_rate": 0.084579,
+            "surviving_windows": 8132
+          },
+          "permissive": {
+            "drop_rate": 0.857132,
+            "dropped_windows": 104691,
+            "survival_rate": 0.142868,
+            "surviving_windows": 17450
+          },
+          "strict": {
+            "drop_rate": 0.967873,
+            "dropped_windows": 118217,
+            "survival_rate": 0.032127,
+            "surviving_windows": 3924
+          }
+        },
+        "surviving_middle_novel_windows": 2760,
+        "surviving_middle_short_ge90_windows": 877
+      },
+      "organelle": {
+        "bp_covered_pct": {
+          "50": 97.181975,
+          "70": 97.044644,
+          "71": 96.963082,
+          "72": 96.874701,
+          "73": 96.743735,
+          "74": 96.594311,
+          "75": 96.42031,
+          "76": 96.225149,
+          "77": 95.973048,
+          "78": 95.700863,
+          "79": 95.432035,
+          "80": 95.113521,
+          "81": 94.69533,
+          "82": 94.300427,
+          "83": 93.86294,
+          "84": 93.358424,
+          "85": 92.838751,
+          "86": 92.264739,
+          "87": 91.702675,
+          "88": 91.087878,
+          "89": 90.520926,
+          "90": 89.867494,
+          "91": 89.148687,
+          "92": 88.32321,
+          "93": 87.366775,
+          "94": 86.318854,
+          "95": 85.073072,
+          "96": 83.517169,
+          "97": 81.481445,
+          "98": 78.289294,
+          "99": 72.195572
+        },
+        "candidate_bp": 24840054,
+        "candidate_windows": 3260,
+        "est_paired_diff_se_nats": 0.004894,
+        "est_single_model_se_nats": 0.019118,
+        "exported_bp": 1244516,
+        "exported_bp_share": 0.009988,
+        "exported_homologous_windows": 169,
+        "exported_novel_frac": 0.011696,
+        "exported_novel_windows": 2,
+        "exported_short_ge90_windows": 67,
+        "exported_windows": 171,
+        "rules": {
+          "middle": {
+            "drop_rate": 0.947546,
+            "dropped_windows": 3089,
+            "survival_rate": 0.052454,
+            "surviving_bp": 1244516,
+            "surviving_bp_rate": 0.050101,
+            "surviving_windows": 171
+          },
+          "permissive": {
+            "drop_rate": 0.889571,
+            "dropped_windows": 2900,
+            "survival_rate": 0.110429,
+            "surviving_windows": 360
+          },
+          "strict": {
+            "drop_rate": 0.994172,
+            "dropped_windows": 3241,
+            "survival_rate": 0.005828,
+            "surviving_windows": 19
+          }
+        },
+        "surviving_middle_novel_windows": 2,
+        "surviving_middle_short_ge90_windows": 67
+      },
+      "promoters": {
+        "bp_covered_pct": {
+          "50": 91.90141,
+          "70": 91.633535,
+          "71": 91.509063,
+          "72": 91.29144,
+          "73": 91.028097,
+          "74": 90.626989,
+          "75": 90.189124,
+          "76": 89.554381,
+          "77": 89.171299,
+          "78": 88.419537,
+          "79": 87.675529,
+          "80": 86.760826,
+          "81": 85.529909,
+          "82": 84.595569,
+          "83": 83.54149,
+          "84": 82.161631,
+          "85": 81.082276,
+          "86": 79.842397,
+          "87": 78.546425,
+          "88": 77.146928,
+          "89": 75.455589,
+          "90": 74.036153,
+          "91": 72.682981,
+          "92": 71.169184,
+          "93": 69.92568,
+          "94": 68.437362,
+          "95": 67.249748,
+          "96": 65.960222,
+          "97": 64.208056,
+          "98": 62.320947,
+          "99": 59.937966
+        },
+        "candidate_bp": 993000,
+        "candidate_windows": 1655,
+        "est_paired_diff_se_nats": 0.004239,
+        "est_single_model_se_nats": 0.016557,
+        "exported_bp": 136800,
+        "exported_bp_share": 0.001098,
+        "exported_homologous_windows": 206,
+        "exported_novel_frac": 0.096491,
+        "exported_novel_windows": 22,
+        "exported_short_ge90_windows": 0,
+        "exported_windows": 228,
+        "rules": {
+          "middle": {
+            "drop_rate": 0.862236,
+            "dropped_windows": 1427,
+            "survival_rate": 0.137764,
+            "surviving_bp": 136800,
+            "surviving_bp_rate": 0.137764,
+            "surviving_windows": 228
+          },
+          "permissive": {
+            "drop_rate": 0.70574,
+            "dropped_windows": 1168,
+            "survival_rate": 0.29426,
+            "surviving_windows": 487
+          },
+          "strict": {
+            "drop_rate": 0.969789,
+            "dropped_windows": 1605,
+            "survival_rate": 0.030211,
+            "surviving_windows": 50
+          }
+        },
+        "surviving_middle_novel_windows": 22,
+        "surviving_middle_short_ge90_windows": 0
+      }
+    },
+    "cross_stratum_matrix_qcov50": {
+      "0.70": {
+        "eukaryotic_genic_windows": {
+          "eukaryotic_genic_windows": 34.541329,
+          "gtdb_v220_imgpr": 0.013674,
+          "imgvr_untagged": 0.001013,
+          "metagenomes": 0.777871,
+          "mrna": 5.646656,
+          "mrna_splice_promoter": 11.469549,
+          "ncrna": 1.513709,
+          "organelle": 0.013674,
+          "promoters": 0.039501
+        },
+        "gtdb_v220_imgpr": {
+          "eukaryotic_genic_windows": 0.01327,
+          "gtdb_v220_imgpr": 44.135058,
+          "imgvr_untagged": 0.298573,
+          "metagenomes": 21.394817,
+          "mrna": 0.010321,
+          "mrna_splice_promoter": 0.016219,
+          "ncrna": 0.035386,
+          "organelle": 0.001474
+        },
+        "imgvr_untagged": {
+          "eukaryotic_genic_windows": 0.000648,
+          "gtdb_v220_imgpr": 1.805913,
+          "imgvr_untagged": 46.986148,
+          "metagenomes": 17.547044,
+          "mrna": 0.001296,
+          "mrna_splice_promoter": 0.001945,
+          "organelle": 0.001296
+        },
+        "metagenomes": {
+          "eukaryotic_genic_windows": 0.577574,
+          "gtdb_v220_imgpr": 16.897304,
+          "imgvr_untagged": 1.885609,
+          "metagenomes": 41.330511,
+          "mrna": 0.21169,
+          "mrna_splice_promoter": 0.189476,
+          "ncrna": 0.087551,
+          "organelle": 0.014374
+        },
+        "mrna": {
+          "eukaryotic_genic_windows": 15.05177,
+          "gtdb_v220_imgpr": 0.034901,
+          "metagenomes": 0.428123,
+          "mrna": 48.471711,
+          "mrna_splice_promoter": 20.645286,
+          "ncrna": 0.694148,
+          "organelle": 0.01939,
+          "promoters": 0.003102
+        },
+        "mrna_splice_promoter": {
+          "eukaryotic_genic_windows": 35.118584,
+          "gtdb_v220_imgpr": 0.025516,
+          "imgvr_untagged": 0.005103,
+          "metagenomes": 0.63279,
+          "mrna": 18.80765,
+          "mrna_splice_promoter": 30.594644,
+          "ncrna": 1.224755,
+          "organelle": 0.019137,
+          "promoters": 0.012758
+        },
+        "ncrna": {
+          "eukaryotic_genic_windows": 11.156354,
+          "gtdb_v220_imgpr": 4.365682,
+          "imgvr_untagged": 0.055498,
+          "metagenomes": 3.14238,
+          "mrna": 3.3486,
+          "mrna_splice_promoter": 8.071225,
+          "ncrna": 58.282703,
+          "organelle": 0.809693,
+          "promoters": 0.015189
+        },
+        "organelle": {
+          "eukaryotic_genic_windows": 1.517943,
+          "gtdb_v220_imgpr": 0.004005,
+          "imgvr_untagged": 0.004005,
+          "metagenomes": 2.050625,
+          "mrna": 0.368472,
+          "mrna_splice_promoter": 1.133451,
+          "ncrna": 0.47661,
+          "organelle": 90.431753
+        },
+        "promoters": {
+          "eukaryotic_genic_windows": 29.063444,
+          "metagenomes": 1.933535,
+          "mrna": 2.054381,
+          "mrna_splice_promoter": 27.190332,
+          "ncrna": 2.356495,
+          "organelle": 0.181269,
+          "promoters": 25.015106
+        }
+      },
+      "0.90": {
+        "eukaryotic_genic_windows": {
+          "eukaryotic_genic_windows": 14.879319,
+          "gtdb_v220_imgpr": 0.006077,
+          "metagenomes": 0.368172,
+          "mrna": 4.369955,
+          "mrna_splice_promoter": 8.214745,
+          "ncrna": 0.863964,
+          "organelle": 0.008609,
+          "promoters": 0.033931
+        },
+        "gtdb_v220_imgpr": {
+          "eukaryotic_genic_windows": 0.000737,
+          "gtdb_v220_imgpr": 10.977183,
+          "imgvr_untagged": 0.139334,
+          "metagenomes": 5.389067,
+          "mrna": 0.001474,
+          "mrna_splice_promoter": 0.003686,
+          "ncrna": 0.033175,
+          "organelle": 0.001474
+        },
+        "imgvr_untagged": {
+          "eukaryotic_genic_windows": 0.000648,
+          "gtdb_v220_imgpr": 0.943794,
+          "imgvr_untagged": 29.647179,
+          "metagenomes": 10.667591,
+          "mrna": 0.001945,
+          "mrna_splice_promoter": 0.001296
+        },
+        "metagenomes": {
+          "eukaryotic_genic_windows": 0.222144,
+          "gtdb_v220_imgpr": 4.348792,
+          "imgvr_untagged": 1.104185,
+          "metagenomes": 14.96596,
+          "mrna": 0.07187,
+          "mrna_splice_promoter": 0.082324,
+          "ncrna": 0.065336,
+          "organelle": 0.005227
+        },
+        "mrna": {
+          "eukaryotic_genic_windows": 12.731221,
+          "gtdb_v220_imgpr": 0.013961,
+          "metagenomes": 0.201652,
+          "mrna": 33.478885,
+          "mrna_splice_promoter": 18.444177,
+          "ncrna": 0.478536,
+          "organelle": 0.017838,
+          "promoters": 0.004654
+        },
+        "mrna_splice_promoter": {
+          "eukaryotic_genic_windows": 29.662044,
+          "gtdb_v220_imgpr": 0.003827,
+          "imgvr_untagged": 0.001276,
+          "metagenomes": 0.343187,
+          "mrna": 17.918426,
+          "mrna_splice_promoter": 25.102382,
+          "ncrna": 1.112486,
+          "organelle": 0.014034,
+          "promoters": 0.012758
+        },
+        "ncrna": {
+          "eukaryotic_genic_windows": 7.915829,
+          "gtdb_v220_imgpr": 4.148362,
+          "imgvr_untagged": 0.044983,
+          "metagenomes": 2.784269,
+          "mrna": 2.449526,
+          "mrna_splice_promoter": 7.199023,
+          "ncrna": 55.913212,
+          "organelle": 0.712133,
+          "promoters": 0.015773
+        },
+        "organelle": {
+          "eukaryotic_genic_windows": 1.453861,
+          "gtdb_v220_imgpr": 0.004005,
+          "imgvr_untagged": 0.004005,
+          "metagenomes": 1.525953,
+          "mrna": 0.352451,
+          "mrna_splice_promoter": 1.017302,
+          "ncrna": 0.508651,
+          "organelle": 84.115668
+        },
+        "promoters": {
+          "eukaryotic_genic_windows": 20.362538,
+          "metagenomes": 1.570997,
+          "mrna": 2.416918,
+          "mrna_splice_promoter": 20.0,
+          "ncrna": 1.691843,
+          "promoters": 24.833837
+        }
+      },
+      "0.95": {
+        "eukaryotic_genic_windows": {
+          "eukaryotic_genic_windows": 7.542717,
+          "gtdb_v220_imgpr": 0.003039,
+          "metagenomes": 0.240553,
+          "mrna": 3.751608,
+          "mrna_splice_promoter": 6.682298,
+          "ncrna": 0.592013,
+          "organelle": 0.008103,
+          "promoters": 0.036969
+        },
+        "gtdb_v220_imgpr": {
+          "eukaryotic_genic_windows": 0.000737,
+          "gtdb_v220_imgpr": 4.236057,
+          "imgvr_untagged": 0.067824,
+          "metagenomes": 3.170039,
+          "mrna": 0.001474,
+          "mrna_splice_promoter": 0.001474,
+          "ncrna": 0.035386,
+          "organelle": 0.000737
+        },
+        "imgvr_untagged": {
+          "gtdb_v220_imgpr": 0.694881,
+          "imgvr_untagged": 22.195358,
+          "metagenomes": 8.440342
+        },
+        "metagenomes": {
+          "eukaryotic_genic_windows": 0.13198,
+          "gtdb_v220_imgpr": 2.591242,
+          "imgvr_untagged": 0.895109,
+          "metagenomes": 10.208162,
+          "mrna": 0.052269,
+          "mrna_splice_promoter": 0.06011,
+          "ncrna": 0.039202,
+          "organelle": 0.005227
+        },
+        "mrna": {
+          "eukaryotic_genic_windows": 11.584132,
+          "gtdb_v220_imgpr": 0.006205,
+          "metagenomes": 0.148912,
+          "mrna": 27.511537,
+          "mrna_splice_promoter": 17.889634,
+          "ncrna": 0.333501,
+          "organelle": 0.014736,
+          "promoters": 0.004654
+        },
+        "mrna_splice_promoter": {
+          "eukaryotic_genic_windows": 25.319266,
+          "gtdb_v220_imgpr": 0.001276,
+          "metagenomes": 0.206677,
+          "mrna": 19.386857,
+          "mrna_splice_promoter": 20.906319,
+          "ncrna": 1.138002,
+          "organelle": 0.014034,
+          "promoters": 0.014034
+        },
+        "ncrna": {
+          "eukaryotic_genic_windows": 6.519606,
+          "gtdb_v220_imgpr": 3.854512,
+          "imgvr_untagged": 0.031546,
+          "metagenomes": 2.406879,
+          "mrna": 1.80516,
+          "mrna_splice_promoter": 6.576272,
+          "ncrna": 52.458873,
+          "organelle": 0.567252,
+          "promoters": 0.016942
+        },
+        "organelle": {
+          "eukaryotic_genic_windows": 1.401794,
+          "imgvr_untagged": 0.004005,
+          "metagenomes": 1.42182,
+          "mrna": 0.348446,
+          "mrna_splice_promoter": 0.989266,
+          "ncrna": 0.540692,
+          "organelle": 79.669978
+        },
+        "promoters": {
+          "eukaryotic_genic_windows": 16.676737,
+          "metagenomes": 1.570997,
+          "mrna": 1.873112,
+          "mrna_splice_promoter": 18.187311,
+          "ncrna": 1.510574,
+          "promoters": 24.954683
+        }
+      }
+    },
+    "dataset": "sampled_5b",
+    "totals": {
+      "candidate_bp": 809759091,
+      "candidate_windows": 330519,
+      "est_paired_diff_se_nats": 0.00034,
+      "est_single_model_se_nats": 0.001329,
+      "exported_bp": 124606697,
+      "exported_homologous_windows": 30256,
+      "exported_novel_frac": 0.145287,
+      "exported_novel_windows": 5143,
+      "exported_windows": 35399
+    }
+  },
+  "scan_coverage": {
+    "full_100pct_train": true,
+    "total_hits_folded": 2989747605,
+    "train_bp_scanned": 299923651217,
+    "train_shards_scanned": 194,
+    "train_shards_total": 194
+  }
+}

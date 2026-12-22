@@ -1,0 +1,10 @@
+{
+  "all_passed": true,
+  "checks": {
+    "boundary_recovered": true,
+    "lower_found_with_m0": true,
+    "lower_masked_with_m1": true,
+    "rc_found_with_strand2": true,
+    "rc_missed_with_strand1": true
+  }
+}

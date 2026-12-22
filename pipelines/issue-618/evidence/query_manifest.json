@@ -1,0 +1,288 @@
+{
+  "elapsed_seconds": 43.26,
+  "eval_window_len": 8000,
+  "min_query_tile_len": 50,
+  "min_whole_window_query_len": 15,
+  "n_official_windows": 18912,
+  "n_query_tiles": 1048580,
+  "n_sampled_windows": 330519,
+  "n_windows": 349431,
+  "official_pool_stats": {
+    "eukaryotic_genic_windows": {
+      "exhausted": true,
+      "records": 10,
+      "selected_bp": 9295214,
+      "selected_windows": 1759,
+      "shards": 1,
+      "total_pool_bp": 9295214,
+      "total_pool_windows": 1759
+    },
+    "gtdb_v220_imgpr": {
+      "exhausted": true,
+      "records": 50,
+      "selected_bp": 1431395,
+      "selected_windows": 208,
+      "shards": 1,
+      "total_pool_bp": 1431395,
+      "total_pool_windows": 208
+    },
+    "imgvr_untagged": {
+      "exhausted": true,
+      "records": 50,
+      "selected_bp": 363466,
+      "selected_windows": 61,
+      "shards": 1,
+      "total_pool_bp": 363466,
+      "total_pool_windows": 61
+    },
+    "metagenomes": {
+      "exhausted": true,
+      "records": 1000,
+      "selected_bp": 50494388,
+      "selected_windows": 7000,
+      "shards": 1,
+      "total_pool_bp": 50494388,
+      "total_pool_windows": 7000
+    },
+    "mrna": {
+      "exhausted": true,
+      "records": 1000,
+      "selected_bp": 2142469,
+      "selected_windows": 1016,
+      "shards": 1,
+      "total_pool_bp": 2142469,
+      "total_pool_windows": 1016
+    },
+    "mrna_splice_promoter": {
+      "exhausted": true,
+      "records": 1000,
+      "selected_bp": 3483190,
+      "selected_windows": 6312,
+      "shards": 1,
+      "total_pool_bp": 3483190,
+      "total_pool_windows": 6312
+    },
+    "ncrna": {
+      "exhausted": true,
+      "records": 1000,
+      "selected_bp": 764708,
+      "selected_windows": 1012,
+      "shards": 1,
+      "total_pool_bp": 764708,
+      "total_pool_windows": 1012
+    },
+    "organelle": {
+      "exhausted": true,
+      "records": 100,
+      "selected_bp": 3859718,
+      "selected_windows": 544,
+      "shards": 1,
+      "total_pool_bp": 3859718,
+      "total_pool_windows": 544
+    },
+    "promoters": {
+      "exhausted": true,
+      "records": 1000,
+      "selected_bp": 600000,
+      "selected_windows": 1000,
+      "shards": 1,
+      "total_pool_bp": 600000,
+      "total_pool_windows": 1000
+    }
+  },
+  "official_tile_stats": {
+    "eukaryotic_genic_windows": {
+      "query_tiles": 9802,
+      "skipped_lt50_bp": 1382,
+      "skipped_lt50_tiles": 56
+    },
+    "gtdb_v220_imgpr": {
+      "query_tiles": 1456,
+      "skipped_lt50_bp": 179,
+      "skipped_lt50_tiles": 5
+    },
+    "imgvr_untagged": {
+      "query_tiles": 383,
+      "skipped_lt50_bp": 31,
+      "skipped_lt50_tiles": 2
+    },
+    "metagenomes": {
+      "query_tiles": 51000,
+      "skipped_lt50_bp": 0,
+      "skipped_lt50_tiles": 0
+    },
+    "mrna": {
+      "query_tiles": 2585,
+      "skipped_lt50_bp": 858,
+      "skipped_lt50_tiles": 35
+    },
+    "mrna_splice_promoter": {
+      "query_tiles": 8065,
+      "skipped_lt50_bp": 1011,
+      "skipped_lt50_tiles": 41
+    },
+    "ncrna": {
+      "query_tiles": 1363,
+      "skipped_lt50_bp": 458,
+      "skipped_lt50_tiles": 20
+    },
+    "organelle": {
+      "query_tiles": 3904,
+      "skipped_lt50_bp": 198,
+      "skipped_lt50_tiles": 8
+    },
+    "promoters": {
+      "query_tiles": 1000,
+      "skipped_lt50_bp": 0,
+      "skipped_lt50_tiles": 0
+    }
+  },
+  "phase1_target_shares": {
+    "eukaryotic_genic_windows": 0.34818941504178275,
+    "gtdb_v220_imgpr": 0.17906884202148826,
+    "imgvr_untagged": 0.029844807003581376,
+    "metagenomes": 0.238758456028651,
+    "mrna": 0.08953442101074413,
+    "mrna_splice_promoter": 0.08953442101074413,
+    "ncrna": 0.019896538002387585,
+    "organelle": 0.004974134500596896,
+    "promoters": 0.00019896538002387584
+  },
+  "queries_fasta_bytes": 891394038,
+  "query_tile_len": 1000,
+  "sampled_pool_stats": {
+    "eukaryotic_genic_windows": {
+      "exhausted": false,
+      "records": 7373,
+      "selected_bp": 192144462,
+      "selected_windows": 30000,
+      "shards": 40,
+      "total_pool_bp": 1736840939,
+      "total_pool_windows": 270098
+    },
+    "gtdb_v220_imgpr": {
+      "exhausted": false,
+      "records": 43941,
+      "selected_bp": 132715580,
+      "selected_windows": 20000,
+      "shards": 34,
+      "total_pool_bp": 895299918,
+      "total_pool_windows": 135090
+    },
+    "imgvr_untagged": {
+      "exhausted": true,
+      "records": 10997,
+      "selected_bp": 149079709,
+      "selected_windows": 23463,
+      "shards": 4,
+      "total_pool_bp": 149079709,
+      "total_pool_windows": 23463
+    },
+    "metagenomes": {
+      "exhausted": false,
+      "records": 298466,
+      "selected_bp": 68213206,
+      "selected_windows": 20000,
+      "shards": 80,
+      "total_pool_bp": 1193485399,
+      "total_pool_windows": 350536
+    },
+    "mrna": {
+      "exhausted": false,
+      "records": 202723,
+      "selected_bp": 107073091,
+      "selected_windows": 50000,
+      "shards": 11,
+      "total_pool_bp": 447466778,
+      "total_pool_windows": 208796
+    },
+    "mrna_splice_promoter": {
+      "exhausted": false,
+      "records": 129046,
+      "selected_bp": 35337895,
+      "selected_windows": 60000,
+      "shards": 19,
+      "total_pool_bp": 446908084,
+      "total_pool_windows": 763773
+    },
+    "ncrna": {
+      "exhausted": true,
+      "records": 120217,
+      "selected_bp": 99362094,
+      "selected_windows": 122141,
+      "shards": 4,
+      "total_pool_bp": 99362094,
+      "total_pool_windows": 122141
+    },
+    "organelle": {
+      "exhausted": true,
+      "records": 278,
+      "selected_bp": 24840054,
+      "selected_windows": 3260,
+      "shards": 1,
+      "total_pool_bp": 24840054,
+      "total_pool_windows": 3260
+    },
+    "promoters": {
+      "exhausted": true,
+      "records": 1655,
+      "selected_bp": 993000,
+      "selected_windows": 1655,
+      "shards": 1,
+      "total_pool_bp": 993000,
+      "total_pool_windows": 1655
+    }
+  },
+  "sampled_tile_stats": {
+    "eukaryotic_genic_windows": {
+      "query_tiles": 197462,
+      "skipped_lt50_bp": 14096,
+      "skipped_lt50_tiles": 536
+    },
+    "gtdb_v220_imgpr": {
+      "query_tiles": 135645,
+      "skipped_lt50_bp": 6924,
+      "skipped_lt50_tiles": 288
+    },
+    "imgvr_untagged": {
+      "query_tiles": 154271,
+      "skipped_lt50_bp": 12972,
+      "skipped_lt50_tiles": 551
+    },
+    "metagenomes": {
+      "query_tiles": 76527,
+      "skipped_lt50_bp": 27667,
+      "skipped_lt50_tiles": 1102
+    },
+    "mrna": {
+      "query_tiles": 128935,
+      "skipped_lt50_bp": 55281,
+      "skipped_lt50_tiles": 2229
+    },
+    "mrna_splice_promoter": {
+      "query_tiles": 78383,
+      "skipped_lt50_bp": 11309,
+      "skipped_lt50_tiles": 456
+    },
+    "ncrna": {
+      "query_tiles": 171176,
+      "skipped_lt50_bp": 41645,
+      "skipped_lt50_tiles": 1744
+    },
+    "organelle": {
+      "query_tiles": 24968,
+      "skipped_lt50_bp": 280,
+      "skipped_lt50_tiles": 8
+    },
+    "promoters": {
+      "query_tiles": 1655,
+      "skipped_lt50_bp": 0,
+      "skipped_lt50_tiles": 0
+    }
+  },
+  "sampling_method": "uniform_without_replacement_across_all_windows",
+  "seed": 2026,
+  "target_tile_len": 32000,
+  "target_tile_overlap": 2000,
+  "total_window_bp": 882193639
+}

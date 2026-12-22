@@ -1,0 +1,144 @@
+{
+  "aggregate_elapsed_seconds": 161.45,
+  "candidate_overlap_path": "candidate_overlap.parquet",
+  "dataset": "opengenome2-phase1-decontam-v1",
+  "inputs": {
+    "opengenome2_revision": "84d2a7e690c8bb395d1f4868822dfa031ea561c6",
+    "savanna_tokenizer_commit": "7b819b8609ce0b29deff79358a294b59d8299d07",
+    "train_bp_scanned": 299923651217,
+    "train_prefix": "s3://marin-us-east-02a/MarinDNA/data/opengenome2/phase1-300b-v1",
+    "train_shards_scanned": 194,
+    "train_shards_total": 194,
+    "val_official_prefix": "s3://marin-us-east-02a/MarinDNA/data/validation/opengenome2-phase1-official-v1",
+    "val_sampled_prefix": "s3://marin-us-east-02a/MarinDNA/data/validation/opengenome2-phase1-sampled-5b-v1"
+  },
+  "output_prefix": "s3://marin-us-east-02a/MarinDNA/data/validation/opengenome2-phase1-decontam-v1",
+  "output_shards": [
+    {
+      "bp": 32621051,
+      "file_size_bytes": 10126902,
+      "path": "data/stratum=gtdb_v220_imgpr/part-00000.parquet",
+      "stratum": "gtdb_v220_imgpr",
+      "tokens": 32626051,
+      "uri": "s3://marin-us-east-02a/MarinDNA/data/validation/opengenome2-phase1-decontam-v1/data/stratum=gtdb_v220_imgpr/part-00000.parquet",
+      "windows": 5000
+    },
+    {
+      "bp": 15747102,
+      "file_size_bytes": 5000392,
+      "path": "data/stratum=metagenomes/part-00000.parquet",
+      "stratum": "metagenomes",
+      "tokens": 15752102,
+      "uri": "s3://marin-us-east-02a/MarinDNA/data/validation/opengenome2-phase1-decontam-v1/data/stratum=metagenomes/part-00000.parquet",
+      "windows": 5000
+    },
+    {
+      "bp": 31879216,
+      "file_size_bytes": 9890776,
+      "path": "data/stratum=imgvr_untagged/part-00000.parquet",
+      "stratum": "imgvr_untagged",
+      "tokens": 31884216,
+      "uri": "s3://marin-us-east-02a/MarinDNA/data/validation/opengenome2-phase1-decontam-v1/data/stratum=imgvr_untagged/part-00000.parquet",
+      "windows": 5000
+    },
+    {
+      "bp": 3103079,
+      "file_size_bytes": 1081949,
+      "path": "data/stratum=mrna_splice_promoter/part-00000.parquet",
+      "stratum": "mrna_splice_promoter",
+      "tokens": 3108079,
+      "uri": "s3://marin-us-east-02a/MarinDNA/data/validation/opengenome2-phase1-decontam-v1/data/stratum=mrna_splice_promoter/part-00000.parquet",
+      "windows": 5000
+    },
+    {
+      "bp": 9181154,
+      "file_size_bytes": 2984636,
+      "path": "data/stratum=mrna/part-00000.parquet",
+      "stratum": "mrna",
+      "tokens": 9186154,
+      "uri": "s3://marin-us-east-02a/MarinDNA/data/validation/opengenome2-phase1-decontam-v1/data/stratum=mrna/part-00000.parquet",
+      "windows": 5000
+    },
+    {
+      "bp": 25604357,
+      "file_size_bytes": 8527779,
+      "path": "data/stratum=eukaryotic_genic_windows/part-00000.parquet",
+      "stratum": "eukaryotic_genic_windows",
+      "tokens": 25609357,
+      "uri": "s3://marin-us-east-02a/MarinDNA/data/validation/opengenome2-phase1-decontam-v1/data/stratum=eukaryotic_genic_windows/part-00000.parquet",
+      "windows": 5000
+    },
+    {
+      "bp": 1244516,
+      "file_size_bytes": 381564,
+      "path": "data/stratum=organelle/part-00000.parquet",
+      "stratum": "organelle",
+      "tokens": 1244687,
+      "uri": "s3://marin-us-east-02a/MarinDNA/data/validation/opengenome2-phase1-decontam-v1/data/stratum=organelle/part-00000.parquet",
+      "windows": 171
+    },
+    {
+      "bp": 5089422,
+      "file_size_bytes": 1666601,
+      "path": "data/stratum=ncrna/part-00000.parquet",
+      "stratum": "ncrna",
+      "tokens": 5094422,
+      "uri": "s3://marin-us-east-02a/MarinDNA/data/validation/opengenome2-phase1-decontam-v1/data/stratum=ncrna/part-00000.parquet",
+      "windows": 5000
+    },
+    {
+      "bp": 136800,
+      "file_size_bytes": 54934,
+      "path": "data/stratum=promoters/part-00000.parquet",
+      "stratum": "promoters",
+      "tokens": 137028,
+      "uri": "s3://marin-us-east-02a/MarinDNA/data/validation/opengenome2-phase1-decontam-v1/data/stratum=promoters/part-00000.parquet",
+      "windows": 228
+    }
+  ],
+  "overlap_summary_path": "overlap_summary.json",
+  "sanity_tests": {
+    "all_passed": true,
+    "checks": {
+      "boundary_recovered": true,
+      "lower_found_with_m0": true,
+      "lower_masked_with_m1": true,
+      "rc_found_with_strand2": true,
+      "rc_missed_with_strand1": true
+    }
+  },
+  "scan_config": {
+    "downsample_seed": 6180,
+    "eval_window_len": 8000,
+    "kept_column_semantics": "True iff the candidate window survived the selected middle rule (before deterministic downsampling to 5,000 windows per non-exhausted stratum).",
+    "longest_hit_bp_semantics": "Longest contiguous run of bases in the 8 kb eval window whose per-base max_fident meets the threshold (stitches adjacent 1 kb query tiles).",
+    "min_query_tile_len": 50,
+    "min_whole_window_query_len": 15,
+    "mmseqs_flags": {
+      "c": "0.1",
+      "cov_mode": "2",
+      "e": "1e-3",
+      "mask_lower_case": "1",
+      "max_seqs": "1000",
+      "min_seq_id": "0.5",
+      "search_type": "3",
+      "strand": "2"
+    },
+    "num_shard_groups": 16,
+    "query_tile_len": 1000,
+    "sampling_method": "uniform_without_replacement_across_all_windows",
+    "sampling_seed": 2026,
+    "target_tile_len": 32000,
+    "target_tile_overlap": 2000
+  },
+  "totals": {
+    "candidate_overlap_bytes": 6342653,
+    "candidate_windows_scanned": 330519,
+    "exported_bp": 124606697,
+    "exported_parquet_bytes": 39715533,
+    "exported_tokens_savanna_approx": 124642096,
+    "exported_windows": 35399,
+    "official_bp_audited": 72434548,
+    "official_windows_audited": 18912
+  }
+}

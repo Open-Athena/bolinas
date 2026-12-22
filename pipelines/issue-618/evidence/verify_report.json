@@ -1,0 +1,22 @@
+{
+  "all_output_schemas_match": true,
+  "all_passed": true,
+  "at_delimiter_violations": 0,
+  "bp_length_violations": 0,
+  "candidate_kept_rule_mismatches": 0,
+  "candidate_rows": 330519,
+  "candidate_schema_matches": true,
+  "homology_tier_violations": 0,
+  "manifest_candidate_rows": 330519,
+  "manifest_exported_bp": 124606697,
+  "manifest_exported_windows": 35399,
+  "middle_rule_violations": 0,
+  "output_prefix": "s3://marin-us-east-02a/MarinDNA/data/validation/opengenome2-phase1-decontam-v1",
+  "summary_candidate_rows": 330519,
+  "summary_exported_bp": 124606697,
+  "summary_exported_windows": 35399,
+  "summary_tier_mismatches": 0,
+  "total_exported_bp": 124606697,
+  "total_exported_windows": 35399,
+  "window_id_gaps": 0
+}
