@@ -7,10 +7,12 @@ import torch
 import torch.distributed as dist
 from torch.distributed.device_mesh import DeviceMesh, init_device_mesh
 
+from marin_dna.backends.ops import run_grouped_mm_presorted, use_bf16_grouped_mm
+
 
 @dataclass(frozen=True)
 class ParallelConfig:
-    """3D parallel topology: FSDP2 (dp_outer * ep) x CP x intra-node EP (no TP)."""
+    """3D parallel topology: FSDP2 (dp * cp) x intra-node CP x decoupled intra-node EP."""
 
     dp: int = 1
     cp: int = 1
@@ -21,12 +23,15 @@ class ParallelConfig:
             raise ValueError(
                 f"dp, cp, ep must be positive, got dp={self.dp}, cp={self.cp}, ep={self.ep}"
             )
-        if self.dp % self.ep != 0:
-            raise ValueError(f"dp ({self.dp}) must be divisible by ep ({self.ep})")
+        if (self.dp * self.cp) % self.ep != 0:
+            raise ValueError(
+                f"world_size dp * cp ({self.dp * self.cp}) must be divisible by ep ({self.ep})"
+            )
 
     @property
     def dp_outer(self) -> int:
-        return self.dp // self.ep
+        """Expert data-parallel replication factor (world_size // ep)."""
+        return (self.dp * self.cp) // self.ep
 
     @property
     def world_size(self) -> int:
@@ -35,16 +40,16 @@ class ParallelConfig:
 
 @dataclass
 class ParallelMesh:
-    """Resolved DeviceMesh and process groups for DP, CP, EP, and DCP."""
+    """Resolved DeviceMeshes and process groups for DP, CP, EP, and DCP."""
 
     config: ParallelConfig
     root_mesh: DeviceMesh
     dp_cp_mesh: DeviceMesh
+    dp_mesh: DeviceMesh
     dp_outer_mesh: DeviceMesh
     ep_mesh: DeviceMesh
     cp_mesh: DeviceMesh
     ep_dp_mesh: DeviceMesh
-    ep_dp_cp_mesh: DeviceMesh
 
     @property
     def dp_cp_group(self) -> dist.ProcessGroup:
@@ -68,8 +73,7 @@ class ParallelMesh:
 
     @property
     def dp_rank(self) -> int:
-        dp_outer_rank = int(self.dp_outer_mesh.get_local_rank())
-        return dp_outer_rank * self.config.ep + self.ep_rank
+        return int(self.dp_mesh.get_local_rank())
 
 
 def build_parallel_mesh(
@@ -77,7 +81,7 @@ def build_parallel_mesh(
     *,
     device_type: str = "cuda",
 ) -> ParallelMesh:
-    """Initialize 3D (dp_outer, ep, cp) DeviceMesh matching the global world size."""
+    """Initialize decoupled (dp, cp) and (edp, ep) DeviceMeshes matching world_size."""
     if not dist.is_initialized():
         raise RuntimeError(
             "torch.distributed must be initialized before building ParallelMesh"
@@ -87,45 +91,39 @@ def build_parallel_mesh(
         raise ValueError(
             f"ParallelConfig world_size ({parallel.world_size}) != dist world_size ({actual_world})"
         )
-    root_mesh = init_device_mesh(
-        device_type,
-        (parallel.dp_outer, parallel.ep, parallel.cp),
-        mesh_dim_names=("dp_outer", "ep", "cp"),
-    )
-    dp_cp_mesh = root_mesh[("dp_outer", "ep", "cp")]._flatten("dp_cp")
 
-    # Build (ep, dp_outer, cp) rank ordering so flattening (ep, dp_outer) gives
-    # contiguous Shard(0) expert slices across ep ranks first, dp_outer second.
-    dp_outer = parallel.dp_outer
+    # (dp, cp) keeps CP ranks contiguous (intra-node NVLink when cp <= 8).
+    dp_cp_2d = init_device_mesh(
+        device_type,
+        (parallel.dp, parallel.cp),
+        mesh_dim_names=("dp", "cp"),
+    )
+    dp_cp_mesh = dp_cp_2d[("dp", "cp")]._flatten("dp_cp")
+
+    # (edp, ep) keeps EP ranks contiguous (intra-node NVLink when ep <= 8) and
+    # decouples EP from DP so long-context CP > 1 runs can still use EP = 8.
+    edp = parallel.dp_outer
     ep = parallel.ep
-    cp = parallel.cp
-    ep_dp_cp_ranks = [
-        [[((r * ep + e) * cp + c) for c in range(cp)] for r in range(dp_outer)]
-        for e in range(ep)
-    ]
-    ep_dp_cp_3d = DeviceMesh(
-        device_type, ep_dp_cp_ranks, mesh_dim_names=("ep_outer", "dp_inner", "cp")
+    edp_ep_2d = init_device_mesh(
+        device_type,
+        (edp, ep),
+        mesh_dim_names=("dp_outer", "ep"),
     )
-    ep_dp_cp_mesh = ep_dp_cp_3d[("ep_outer", "dp_inner")]._flatten("ep_dp")
-    # Also construct 2D (ep_dp, cp) mesh for DCP when both EP and CP are active.
-    ep_dp_flat_ranks = [
-        [((r * ep + e) * cp + c) for c in range(cp)]
-        for e in range(ep)
-        for r in range(dp_outer)
-    ]
-    ep_dp_cp_2d = DeviceMesh(
-        device_type, ep_dp_flat_ranks, mesh_dim_names=("ep_dp", "cp")
-    )
+
+    # Flattened (ep, edp) rank order gives contiguous Shard(0) expert slices across
+    # all world_size ranks for uniform DCP save/load with zero replication.
+    ep_dp_ranks = [r * ep + e for e in range(ep) for r in range(edp)]
+    ep_dp_mesh = DeviceMesh(device_type, ep_dp_ranks, mesh_dim_names=("ep_dp",))
 
     return ParallelMesh(
         config=parallel,
-        root_mesh=root_mesh,
+        root_mesh=dp_cp_2d,
         dp_cp_mesh=dp_cp_mesh,
-        dp_outer_mesh=root_mesh["dp_outer"],
-        ep_mesh=root_mesh["ep"],
-        cp_mesh=root_mesh["cp"],
-        ep_dp_mesh=ep_dp_cp_mesh,
-        ep_dp_cp_mesh=ep_dp_cp_2d,
+        dp_mesh=dp_cp_2d["dp"],
+        dp_outer_mesh=edp_ep_2d["dp_outer"],
+        ep_mesh=edp_ep_2d["ep"],
+        cp_mesh=dp_cp_2d["cp"],
+        ep_dp_mesh=ep_dp_mesh,
     )
 
 
@@ -385,6 +383,7 @@ def ep_all_to_all_routed_moe(
     num_experts: int,
     ep_mesh: DeviceMesh,
     routed_moe_fn: Any,
+    use_presorted_grouped_mm: bool = False,
 ) -> torch.Tensor:
     """Dispatch routed tokens across intra-node EP ranks via all_to_all_single."""
     ep_size = ep_mesh.size()
@@ -401,33 +400,103 @@ def ep_all_to_all_routed_moe(
         )
 
     ep_group = ep_mesh.get_group()
-    num_tokens = x_flat.shape[0]
     top_k = selected_experts.shape[1]
-
     flat_experts = selected_experts.reshape(-1)
+
+    if use_presorted_grouped_mm and use_bf16_grouped_mm(x_flat):
+        from marin_dna.backends._triton_moe import (
+            triton_ep_block_permute,
+            triton_moe_weighted_unpermute,
+        )
+
+        # Single sort by global expert id groups by both dest_rank and local_expert,
+        # eliminating the 3rd all_to_all_single (expert ids) and the 2nd argsort.
+        order = torch.argsort(flat_experts.to(torch.int32), stable=False)
+        sorted_tokens = torch.div(order, top_k, rounding_mode="floor")
+
+        send_ec = torch.zeros(num_experts, dtype=torch.int32, device=x_flat.device)
+        ones = torch.ones(1, dtype=torch.int32, device=x_flat.device).expand_as(
+            flat_experts
+        )
+        send_ec.scatter_add_(0, flat_experts, ones)
+        send_ec_2d = send_ec.view(ep_size, local_experts)
+        recv_ec_2d = torch.empty_like(send_ec_2d)
+        dist.all_to_all_single(recv_ec_2d, send_ec_2d, group=ep_group)
+
+        send_splits_t = send_ec_2d.sum(dim=1, dtype=torch.int64)
+        recv_splits_t = recv_ec_2d.sum(dim=1, dtype=torch.int64)
+        max_blk_t = recv_ec_2d.max().to(torch.int64).unsqueeze(0)
+        host_vals = torch.cat([send_splits_t, recv_splits_t, max_blk_t]).tolist()
+        send_splits = host_vals[:ep_size]
+        recv_splits = host_vals[ep_size : 2 * ep_size]
+        max_block_rows = int(host_vals[2 * ep_size])
+
+        x_comm = x_flat.to(torch.bfloat16)
+        send_x = x_comm[sorted_tokens]
+        recv_x = _AllToAllSingleFn.apply(send_x, recv_splits, send_splits, ep_group)
+
+        total_recv = sum(recv_splits)
+        if total_recv > 0:
+            counts_flat = recv_ec_2d.reshape(-1)
+            src_offs_flat = (
+                torch.cumsum(counts_flat, dim=0, dtype=torch.int32) - counts_flat
+            )
+            counts_trans = recv_ec_2d.t().contiguous().reshape(-1)
+            dst_offs_trans = (
+                torch.cumsum(counts_trans, dim=0, dtype=torch.int32) - counts_trans
+            )
+            dst_offs_flat = (
+                dst_offs_trans.view(local_experts, ep_size).t().contiguous().reshape(-1)
+            )
+            offs = torch.cumsum(
+                recv_ec_2d.sum(dim=0, dtype=torch.int32), dim=0, dtype=torch.int32
+            )
+
+            x_grouped = triton_ep_block_permute(
+                recv_x, counts_flat, src_offs_flat, dst_offs_flat, max_block_rows
+            )
+            y_grouped = run_grouped_mm_presorted(
+                x_grouped, offs, gate_proj, up_proj, down_proj
+            )
+            recv_out = triton_ep_block_permute(
+                y_grouped, counts_flat, dst_offs_flat, src_offs_flat, max_block_rows
+            )
+        else:
+            zero_expert = 0.0 * (gate_proj.sum() + up_proj.sum() + down_proj.sum()).to(
+                recv_x.dtype
+            )
+            recv_out = recv_x * 0.0 + zero_expert
+
+        returned_out = _AllToAllSingleFn.apply(
+            recv_out, send_splits, recv_splits, ep_group
+        )
+        out = triton_moe_weighted_unpermute(returned_out, order, combine_weights)
+        return out.to(x_flat.dtype)
+
     flat_weights = combine_weights.reshape(-1)
-    token_indices = (
-        torch.arange(num_tokens, device=x_flat.device)
-        .unsqueeze(1)
-        .expand(num_tokens, top_k)
-        .reshape(-1)
-    )
     dest_ranks = torch.div(flat_experts, local_experts, rounding_mode="floor")
-    order = torch.argsort(dest_ranks, stable=True)
+    order = torch.argsort(dest_ranks.to(torch.int32), stable=False)
 
     sorted_dest_ranks = dest_ranks[order]
     sorted_local_experts = (flat_experts[order] % local_experts).to(torch.int64)
-    sorted_tokens = token_indices[order]
+    sorted_tokens = torch.div(order, top_k, rounding_mode="floor")
     sorted_weights = flat_weights[order]
 
-    send_counts = torch.bincount(sorted_dest_ranks, minlength=ep_size).to(torch.int64)
+    send_counts = torch.zeros(ep_size, dtype=torch.int64, device=x_flat.device)
+    ones = torch.ones(1, dtype=torch.int64, device=x_flat.device).expand_as(
+        sorted_dest_ranks
+    )
+    send_counts.scatter_add_(0, sorted_dest_ranks, ones)
     recv_counts = torch.empty_like(send_counts)
     dist.all_to_all_single(recv_counts, send_counts, group=ep_group)
 
-    send_splits = send_counts.tolist()
-    recv_splits = recv_counts.tolist()
+    # Coalesce both split vectors into one GPU-to-CPU sync per MoE layer.
+    splits_host = torch.cat([send_counts, recv_counts]).tolist()
+    send_splits = splits_host[:ep_size]
+    recv_splits = splits_host[ep_size:]
 
-    send_x = x_flat[sorted_tokens]
+    x_comm = x_flat.to(torch.bfloat16) if use_bf16_grouped_mm(x_flat) else x_flat
+    send_x = x_comm[sorted_tokens]
     recv_x = _AllToAllSingleFn.apply(send_x, recv_splits, send_splits, ep_group)
 
     total_recv = sum(recv_splits)
@@ -443,13 +512,10 @@ def ep_all_to_all_routed_moe(
     )
 
     if total_recv > 0:
-        unit_weights = torch.ones(
-            (total_recv, 1), dtype=recv_x.dtype, device=recv_x.device
-        )
         recv_out = routed_moe_fn(
             recv_x,
             recv_local_experts.unsqueeze(1),
-            unit_weights,
+            None,
             gate_proj,
             up_proj,
             down_proj,
@@ -465,9 +531,9 @@ def ep_all_to_all_routed_moe(
 
     returned_out = _AllToAllSingleFn.apply(recv_out, send_splits, recv_splits, ep_group)
     weighted_out = returned_out * sorted_weights.to(returned_out.dtype).unsqueeze(-1)
-    out = torch.zeros_like(x_flat)
+    out = torch.zeros_like(x_comm)
     out.index_add_(0, sorted_tokens, weighted_out.to(out.dtype))
-    return out
+    return out.to(x_flat.dtype)
 
 
 def _float32_to_ordered_int64(values: torch.Tensor) -> torch.Tensor:
@@ -496,10 +562,21 @@ def exact_global_qb_beta(
 ) -> torch.Tensor:
     """Compute exact step-wide (T_global * k // E)-th largest margin per layer & expert.
 
-    Uses exact 32-bit integer binary search over order-preserving float32 bit keys
-    (no pivot grid approximation) followed by discrete rank verification, failing on
-    any non-finite margin across ranks.
+    Uses exact 4-pass 8-bit Triton radix-histogram selection on CUDA (5 collectives,
+    zero in-loop host syncs) and exact 32-bit integer binary search on CPU, with
+    discrete rank verification and fail-closed non-finite rejection.
     """
+    if scores_local.is_cuda:
+        from marin_dna.backends._qb_radix import exact_global_qb_beta_cuda_radix
+
+        return exact_global_qb_beta_cuda_radix(
+            scores_local,
+            valid_local,
+            num_experts_per_token=num_experts_per_token,
+            num_experts=num_experts,
+            group=group,
+        )
+
     num_layers, _num_tokens, num_e = scores_local.shape
     device = scores_local.device
     valid_scores = scores_local[:, valid_local.bool(), :].float()

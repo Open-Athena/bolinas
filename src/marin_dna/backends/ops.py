@@ -29,6 +29,7 @@ class ConvBackendKind(StrEnum):
 
     REFERENCE = "reference"
     COMPILED = "compiled"
+    TRITON = "triton"
 
 
 @dataclass(frozen=True)
@@ -70,6 +71,8 @@ class BlockOps(Protocol):
         halo: torch.Tensor | None = None,
     ) -> torch.Tensor: ...
 
+    def swiglu(self, gate: torch.Tensor, up: torch.Tensor) -> torch.Tensor: ...
+
     def rms_norm_gated(
         self,
         x: torch.Tensor,
@@ -84,7 +87,7 @@ class BlockOps(Protocol):
         self,
         x_flat: torch.Tensor,
         selected_experts: torch.Tensor,
-        combine_weights: torch.Tensor,
+        combine_weights: torch.Tensor | None,
         gate_proj: torch.Tensor,
         up_proj: torch.Tensor,
         down_proj: torch.Tensor,
@@ -111,10 +114,21 @@ def _causal_conv1d_impl(
     return F.silu(y_t.transpose(1, 2))
 
 
+def use_bf16_grouped_mm(x_flat: torch.Tensor) -> bool:
+    """Return True when CUDA BF16 F.grouped_mm should execute (direct BF16 or BF16 autocast)."""
+    if not x_flat.is_cuda:
+        return False
+    if x_flat.dtype == torch.bfloat16:
+        return True
+    return torch.is_autocast_enabled("cuda") and (
+        torch.get_autocast_dtype("cuda") == torch.bfloat16
+    )
+
+
 def _routed_moe_reference(
     x_flat: torch.Tensor,
     selected_experts: torch.Tensor,
-    combine_weights: torch.Tensor,
+    combine_weights: torch.Tensor | None,
     gate_proj: torch.Tensor,
     up_proj: torch.Tensor,
     down_proj: torch.Tensor,
@@ -124,7 +138,7 @@ def _routed_moe_reference(
     num_tokens = x_flat.shape[0]
     top_k = selected_experts.shape[1]
     flat_experts = selected_experts.reshape(-1)
-    flat_weights = combine_weights.reshape(-1)
+    flat_weights = combine_weights.reshape(-1) if combine_weights is not None else None
     token_indices = (
         torch.arange(num_tokens, device=x_flat.device)
         .unsqueeze(1)
@@ -134,7 +148,7 @@ def _routed_moe_reference(
     order = torch.argsort(flat_experts, stable=True)
     sorted_experts = flat_experts[order]
     sorted_tokens = token_indices[order]
-    sorted_weights = flat_weights[order]
+    sorted_weights = flat_weights[order] if flat_weights is not None else None
     counts = torch.bincount(sorted_experts, minlength=num_local_experts).tolist()
 
     out = torch.zeros_like(x_flat)
@@ -143,29 +157,50 @@ def _routed_moe_reference(
         if count == 0:
             continue
         tok_idx = sorted_tokens[offset : offset + count]
-        w_e = sorted_weights[offset : offset + count].unsqueeze(-1)
         x_e = x_flat[tok_idx]
         g_w = gate_proj[expert_idx].to(x_e.dtype)
         u_w = up_proj[expert_idx].to(x_e.dtype)
         d_w = down_proj[expert_idx].to(x_e.dtype)
         h_e = F.silu(F.linear(x_e, g_w)) * F.linear(x_e, u_w)
-        y_e = F.linear(h_e, d_w) * w_e
+        y_e = F.linear(h_e, d_w)
+        if sorted_weights is not None:
+            y_e = y_e * sorted_weights[offset : offset + count].unsqueeze(-1)
         out.index_add_(0, tok_idx, y_e.to(out.dtype))
         offset += count
     return out
 
 
+def run_grouped_mm_presorted(
+    x_sorted: torch.Tensor,
+    offs: torch.Tensor,
+    gate_proj: torch.Tensor,
+    up_proj: torch.Tensor,
+    down_proj: torch.Tensor,
+) -> torch.Tensor:
+    """Execute BF16 SwiGLU expert MLP via F.grouped_mm on pre-sorted tokens."""
+    from marin_dna.backends._triton_conv1d import triton_swiglu
+
+    g_w = gate_proj.to(torch.bfloat16).transpose(-2, -1)
+    u_w = up_proj.to(torch.bfloat16).transpose(-2, -1)
+    d_w = down_proj.to(torch.bfloat16).transpose(-2, -1)
+
+    gate_out = F.grouped_mm(x_sorted, g_w, offs=offs, out_dtype=torch.bfloat16)
+    up_out = F.grouped_mm(x_sorted, u_w, offs=offs, out_dtype=torch.bfloat16)
+    hidden = triton_swiglu(gate_out, up_out)
+    return F.grouped_mm(hidden, d_w, offs=offs, out_dtype=torch.bfloat16)
+
+
 def _routed_moe_grouped_mm(
     x_flat: torch.Tensor,
     selected_experts: torch.Tensor,
-    combine_weights: torch.Tensor,
+    combine_weights: torch.Tensor | None,
     gate_proj: torch.Tensor,
     up_proj: torch.Tensor,
     down_proj: torch.Tensor,
     *,
     num_local_experts: int,
 ) -> torch.Tensor:
-    if not (x_flat.is_cuda and x_flat.dtype == torch.bfloat16):
+    if not use_bf16_grouped_mm(x_flat):
         return _routed_moe_reference(
             x_flat,
             selected_experts,
@@ -176,41 +211,45 @@ def _routed_moe_grouped_mm(
             num_local_experts=num_local_experts,
         )
 
-    num_tokens = x_flat.shape[0]
     top_k = selected_experts.shape[1]
     flat_experts = selected_experts.reshape(-1)
-    flat_weights = combine_weights.reshape(-1)
-    token_indices = (
-        torch.arange(num_tokens, device=x_flat.device)
-        .unsqueeze(1)
-        .expand(num_tokens, top_k)
-        .reshape(-1)
-    )
     if flat_experts.numel() == 0:
         return torch.zeros_like(x_flat)
 
-    order = torch.argsort(flat_experts, stable=True)
+    # Sort by expert id (int32 radix sort is faster than int64 stable sort and preserves
+    # identical expert grouping; F.grouped_mm accumulates within each expert).
+    order = torch.argsort(flat_experts.to(torch.int32), stable=False)
     sorted_experts = flat_experts[order]
-    sorted_tokens = token_indices[order]
-    sorted_weights = flat_weights[order].unsqueeze(-1)
-    counts = torch.bincount(sorted_experts, minlength=num_local_experts)
+
+    # Async fixed-size expert histogram avoiding torch.bincount's host synchronization.
+    counts = torch.zeros(num_local_experts, device=x_flat.device, dtype=torch.int32)
+    ones = torch.ones(1, device=x_flat.device, dtype=torch.int32).expand_as(
+        sorted_experts
+    )
+    counts.scatter_add_(0, sorted_experts, ones)
     offs = torch.cumsum(counts, dim=0, dtype=torch.int32)
 
-    x_sorted = x_flat[sorted_tokens].contiguous()
-    # PyTorch grouped_mm expects 3D weight of shape [num_groups, in, out].
-    g_w = gate_proj.to(torch.bfloat16).transpose(-2, -1)
-    u_w = up_proj.to(torch.bfloat16).transpose(-2, -1)
-    d_w = down_proj.to(torch.bfloat16).transpose(-2, -1)
+    x_bf16 = x_flat.to(torch.bfloat16)
+    if top_k == 1:
+        sorted_tokens = order
+    else:
+        sorted_tokens = torch.div(order, top_k, rounding_mode="floor")
+    x_sorted = x_bf16[sorted_tokens].contiguous()
 
-    gate_out = F.grouped_mm(x_sorted, g_w, offs=offs, out_dtype=torch.bfloat16)
-    up_out = F.grouped_mm(x_sorted, u_w, offs=offs, out_dtype=torch.bfloat16)
-    hidden = F.silu(gate_out) * up_out
-    down_out = F.grouped_mm(hidden, d_w, offs=offs, out_dtype=torch.bfloat16)
-    weighted = down_out * sorted_weights.to(torch.bfloat16)
+    down_out = run_grouped_mm_presorted(x_sorted, offs, gate_proj, up_proj, down_proj)
 
-    out = torch.zeros_like(x_flat)
-    out.index_add_(0, sorted_tokens, weighted.to(out.dtype))
-    return out
+    if combine_weights is not None:
+        from marin_dna.backends._triton_moe import triton_moe_weighted_unpermute
+
+        out = triton_moe_weighted_unpermute(down_out, order, combine_weights)
+    elif top_k == 1:
+        out = torch.empty(
+            x_bf16.shape, dtype=down_out.dtype, device=down_out.device
+        ).index_copy(0, sorted_tokens, down_out)
+    else:
+        out = torch.zeros_like(x_bf16)
+        out.index_add_(0, sorted_tokens, down_out)
+    return out.to(x_flat.dtype)
 
 
 class ReferenceBlockOps:
@@ -254,6 +293,9 @@ class ReferenceBlockOps:
     ) -> torch.Tensor:
         return _causal_conv1d_impl(xBC, weight, bias, d_conv, halo)
 
+    def swiglu(self, gate: torch.Tensor, up: torch.Tensor) -> torch.Tensor:
+        return F.silu(gate) * up
+
     def rms_norm_gated(
         self,
         x: torch.Tensor,
@@ -278,7 +320,7 @@ class ReferenceBlockOps:
         self,
         x_flat: torch.Tensor,
         selected_experts: torch.Tensor,
-        combine_weights: torch.Tensor,
+        combine_weights: torch.Tensor | None,
         gate_proj: torch.Tensor,
         up_proj: torch.Tensor,
         down_proj: torch.Tensor,
@@ -297,13 +339,13 @@ class ReferenceBlockOps:
 
 
 class TritonGroupedBlockOps(ReferenceBlockOps):
-    """H100 Tier 1 BlockOps: pure-Triton Mamba-2 SSD + compiled conv1d + F.grouped_mm."""
+    """H100 Tier 1 BlockOps: Triton SSD + Triton causal conv1d + F.grouped_mm + SwiGLU."""
 
     def __init__(self, config: BackendConfig | None = None) -> None:
         self.config = config or BackendConfig(
             ssd=SsdBackendKind.TRITON,
             moe=MoeBackendKind.GROUPED_MM,
-            conv=ConvBackendKind.COMPILED,
+            conv=ConvBackendKind.TRITON,
         )
         self._compiled_conv = None
         if self.config.conv == ConvBackendKind.COMPILED:
@@ -342,11 +384,11 @@ class TritonGroupedBlockOps(ReferenceBlockOps):
         )
 
         return mamba_chunk_scan_combined(
-            x.contiguous(),
-            dt.contiguous(),
+            x if x.stride(-1) == 1 else x.contiguous(),
+            dt if dt.stride(-1) == 1 else dt.contiguous(),
             A.float(),
-            B.contiguous(),
-            C.contiguous(),
+            B if B.stride(-1) == 1 else B.contiguous(),
+            C if C.stride(-1) == 1 else C.contiguous(),
             chunk_size=chunk_size,
             D=D,
             dt_bias=dt_bias,
@@ -366,9 +408,22 @@ class TritonGroupedBlockOps(ReferenceBlockOps):
         d_conv: int,
         halo: torch.Tensor | None = None,
     ) -> torch.Tensor:
+        if self.config.conv == ConvBackendKind.TRITON and xBC.is_cuda:
+            from marin_dna.backends._triton_conv1d import triton_causal_conv1d_silu
+
+            return triton_causal_conv1d_silu(
+                xBC, weight, bias, d_conv=d_conv, halo=halo
+            )
         if self._compiled_conv is not None and xBC.is_cuda:
             return self._compiled_conv(xBC, weight, bias, d_conv, halo)
         return super().causal_conv1d(xBC, weight, bias, d_conv=d_conv, halo=halo)
+
+    def swiglu(self, gate: torch.Tensor, up: torch.Tensor) -> torch.Tensor:
+        if self.config.ssd == SsdBackendKind.TRITON and gate.is_cuda:
+            from marin_dna.backends._triton_conv1d import triton_swiglu
+
+            return triton_swiglu(gate, up)
+        return super().swiglu(gate, up)
 
     def rms_norm_gated(
         self,
@@ -398,7 +453,7 @@ class TritonGroupedBlockOps(ReferenceBlockOps):
         self,
         x_flat: torch.Tensor,
         selected_experts: torch.Tensor,
-        combine_weights: torch.Tensor,
+        combine_weights: torch.Tensor | None,
         gate_proj: torch.Tensor,
         up_proj: torch.Tensor,
         down_proj: torch.Tensor,
@@ -406,7 +461,7 @@ class TritonGroupedBlockOps(ReferenceBlockOps):
         num_local_experts: int,
     ) -> torch.Tensor:
         if self.config.moe == MoeBackendKind.GROUPED_MM:
-            if x_flat.is_cuda and x_flat.dtype == torch.bfloat16:
+            if use_bf16_grouped_mm(x_flat):
                 self.grouped_mm_calls += 1
             return _routed_moe_grouped_mm(
                 x_flat,
