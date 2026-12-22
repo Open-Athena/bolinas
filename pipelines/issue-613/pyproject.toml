@@ -1,0 +1,53 @@
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[project]
+name = "opengenome2-phase1-validation"
+version = "0.1.0"
+description = "Export official and disjoint 5B sampled OpenGenome2 Phase 1 validation datasets to CoreWeave Parquet"
+requires-python = ">=3.12,<3.14"
+dependencies = [
+    "marin-levanter==0.2.532.dev50603826217",
+    "marin-rigging==0.2.532.dev50603826217",
+    "pyarrow>=23.0.0",
+]
+
+[dependency-groups]
+dev = [
+    "mypy>=1.14.0",
+    "pytest>=8.0.0",
+    "ruff>=0.9.0",
+]
+
+[tool.uv]
+required-version = ">=0.13.5,<0.14"
+fork-strategy = "fewest"
+environments = [
+    "sys_platform == 'darwin'",
+    "sys_platform == 'linux'",
+]
+override-dependencies = [
+    # marin-iris 0.2.532 imports INTRA_CLUSTER_CIDRS from marin-finelog, which
+    # is absent from the stable 0.2.10 release.
+    "marin-finelog==0.2.101.dev50424389447",
+    # aiobotocore imports httpx.TimeoutException, removed by httpx 1.0 prereleases.
+    "httpx>=0.28.1,<1",
+]
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/opengenome2_validation"]
+
+[tool.mypy]
+files = "src/opengenome2_validation"
+ignore_missing_imports = true
+
+[tool.ruff]
+line-length = 100
+src = ["src", "tests"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+markers = [
+    "network: reads pinned external artifacts from Hugging Face or GitHub",
+]

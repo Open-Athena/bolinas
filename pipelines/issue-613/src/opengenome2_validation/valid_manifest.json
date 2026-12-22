@@ -1,0 +1,100 @@
+{
+  "dataset": "arcinstitute/opengenome2",
+  "revision": "84d2a7e690c8bb395d1f4868822dfa031ea561c6",
+  "subtree": "json/pretraining_or_both_phases",
+  "split": "valid",
+  "total_shards": 9,
+  "total_compressed_bytes": 21079451,
+  "shards": [
+    {
+      "global_shard_index": 0,
+      "stratum_id": "gtdb_v220_imgpr",
+      "stratum_shard_index": 0,
+      "path": "json/pretraining_or_both_phases/gtdb_v220_imgpr/data_gtdb_valid_chunk1.jsonl.gz",
+      "url": "https://huggingface.co/datasets/arcinstitute/opengenome2/resolve/84d2a7e690c8bb395d1f4868822dfa031ea561c6/json/pretraining_or_both_phases/gtdb_v220_imgpr/data_gtdb_valid_chunk1.jsonl.gz",
+      "size_bytes": 429645,
+      "oid": "40fcaf82272a06f84c10936586b95b009c5c0a12",
+      "lfs_sha256": "ed6f5d8ed0520d939a984fe63a1b68d1a433f51155707595911502157a3eff9b"
+    },
+    {
+      "global_shard_index": 1,
+      "stratum_id": "metagenomes",
+      "stratum_shard_index": 0,
+      "path": "json/pretraining_or_both_phases/metagenomes/data_metagenomics_valid_chunk1.jsonl.gz",
+      "url": "https://huggingface.co/datasets/arcinstitute/opengenome2/resolve/84d2a7e690c8bb395d1f4868822dfa031ea561c6/json/pretraining_or_both_phases/metagenomes/data_metagenomics_valid_chunk1.jsonl.gz",
+      "size_bytes": 14521776,
+      "oid": "88c4805cc88399322c1862076a5c543e085242f4",
+      "lfs_sha256": "306f8416a785b4f4f17139a68994e3e50afa0afc587ee5d2b00ed73971e80a57"
+    },
+    {
+      "global_shard_index": 2,
+      "stratum_id": "imgvr_untagged",
+      "stratum_shard_index": 0,
+      "path": "json/pretraining_or_both_phases/imgvr_untagged/data_imgvr_valid_chunk1.jsonl.gz",
+      "url": "https://huggingface.co/datasets/arcinstitute/opengenome2/resolve/84d2a7e690c8bb395d1f4868822dfa031ea561c6/json/pretraining_or_both_phases/imgvr_untagged/data_imgvr_valid_chunk1.jsonl.gz",
+      "size_bytes": 105056,
+      "oid": "f085c12be82cb863be8568a226c136438413ed05",
+      "lfs_sha256": "f8986eab4504c23cd5069ba2bee8f80f8c73b7e0d7cc5e3e3212db129cb3d639"
+    },
+    {
+      "global_shard_index": 3,
+      "stratum_id": "mrna_splice_promoter",
+      "stratum_shard_index": 0,
+      "path": "json/pretraining_or_both_phases/mrna_splice_promoter/data_mrna_stitch_valid_chunk1.jsonl.gz",
+      "url": "https://huggingface.co/datasets/arcinstitute/opengenome2/resolve/84d2a7e690c8bb395d1f4868822dfa031ea561c6/json/pretraining_or_both_phases/mrna_splice_promoter/data_mrna_stitch_valid_chunk1.jsonl.gz",
+      "size_bytes": 1015224,
+      "oid": "a6af5850dfbc4805e11b9833c88a736716831714",
+      "lfs_sha256": "b18e37c071b86c8676a30821b0223a46f9c8e4f016f2e10e380cd7f38c656a98"
+    },
+    {
+      "global_shard_index": 4,
+      "stratum_id": "mrna",
+      "stratum_shard_index": 0,
+      "path": "json/pretraining_or_both_phases/mrna/data_mrna_valid_chunk1.jsonl.gz",
+      "url": "https://huggingface.co/datasets/arcinstitute/opengenome2/resolve/84d2a7e690c8bb395d1f4868822dfa031ea561c6/json/pretraining_or_both_phases/mrna/data_mrna_valid_chunk1.jsonl.gz",
+      "size_bytes": 621220,
+      "oid": "3b879b23704a7b19eb3f5b662ade49db5ef6d3b2",
+      "lfs_sha256": "d7151b617356a69fa61845bc07292b8967b50b044a3525670325c25a2d5e4e28"
+    },
+    {
+      "global_shard_index": 5,
+      "stratum_id": "eukaryotic_genic_windows",
+      "stratum_shard_index": 0,
+      "path": "json/pretraining_or_both_phases/eukaryotic_genic_windows/windows_5kb_valid_chunk1.jsonl.gz",
+      "url": "https://huggingface.co/datasets/arcinstitute/opengenome2/resolve/84d2a7e690c8bb395d1f4868822dfa031ea561c6/json/pretraining_or_both_phases/eukaryotic_genic_windows/windows_5kb_valid_chunk1.jsonl.gz",
+      "size_bytes": 2888803,
+      "oid": "9b6881fdaeb545fd63f522bb3b76a0268ebf33cf",
+      "lfs_sha256": "fe4b59d2d7c1c4ca5c9b4d4b4bd0c26decb48394b19f6ca2554cb0e8cc1cda38"
+    },
+    {
+      "global_shard_index": 6,
+      "stratum_id": "organelle",
+      "stratum_shard_index": 0,
+      "path": "json/pretraining_or_both_phases/organelle/data_organelle_valid_chunk1.jsonl.gz",
+      "url": "https://huggingface.co/datasets/arcinstitute/opengenome2/resolve/84d2a7e690c8bb395d1f4868822dfa031ea561c6/json/pretraining_or_both_phases/organelle/data_organelle_valid_chunk1.jsonl.gz",
+      "size_bytes": 1104812,
+      "oid": "521be187f310ff69ed52b1191aabe81841c97b65",
+      "lfs_sha256": "38fb41de98b0eed44622becb15a0d2119d3abc3f3733d28c64371cb4eeb0e0a3"
+    },
+    {
+      "global_shard_index": 7,
+      "stratum_id": "ncrna",
+      "stratum_shard_index": 0,
+      "path": "json/pretraining_or_both_phases/ncrna/data_ncrna_valid_chunk1.jsonl.gz",
+      "url": "https://huggingface.co/datasets/arcinstitute/opengenome2/resolve/84d2a7e690c8bb395d1f4868822dfa031ea561c6/json/pretraining_or_both_phases/ncrna/data_ncrna_valid_chunk1.jsonl.gz",
+      "size_bytes": 216246,
+      "oid": "462eaffbea341efe772a95633abfaaed16dfd769",
+      "lfs_sha256": "aa087b5aa5ea66999d29b918ae44c68718a0e80c03e6b98b808ab4317afd0d7d"
+    },
+    {
+      "global_shard_index": 8,
+      "stratum_id": "promoters",
+      "stratum_shard_index": 0,
+      "path": "json/pretraining_or_both_phases/promoters/data_promoters_valid_chunk1.jsonl.gz",
+      "url": "https://huggingface.co/datasets/arcinstitute/opengenome2/resolve/84d2a7e690c8bb395d1f4868822dfa031ea561c6/json/pretraining_or_both_phases/promoters/data_promoters_valid_chunk1.jsonl.gz",
+      "size_bytes": 176669,
+      "oid": "7f73e151a0f1dcda6088b96457fa29dfa17047a4",
+      "lfs_sha256": "abe811f7bc70b9aff8ed44f1e0903fc55ba43026c384a8d6fa313842ecea6d92"
+    }
+  ]
+}

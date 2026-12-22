@@ -1,0 +1,219 @@
+{
+  "train_300b_sources_uri": "s3://marin-us-east-02a/MarinDNA/data/opengenome2/phase1-300b-v1/sources.parquet",
+  "train_300b_records": 48895795,
+  "train_300b_unique_keys": 48895795,
+  "train_300b_internal_duplicates": 0,
+  "sampled_5b_sources_uri": "s3://marin-us-east-02a/MarinDNA/data/validation/opengenome2-phase1-sampled-5b-v1/sources.parquet",
+  "sampled_5b_records": 814696,
+  "sampled_5b_unique_keys": 814696,
+  "sampled_5b_internal_duplicates": 0,
+  "overlap_count": 0,
+  "disjoint": true,
+  "per_stratum": [
+    {
+      "stratum": "eukaryotic_genic_windows",
+      "train_300b_records": 408903,
+      "train_300b_internal_duplicates": 0,
+      "sampled_5b_records": 7373,
+      "sampled_5b_internal_duplicates": 0,
+      "overlap_count": 0
+    },
+    {
+      "stratum": "gtdb_v220_imgpr",
+      "train_300b_records": 2612499,
+      "train_300b_internal_duplicates": 0,
+      "sampled_5b_records": 43941,
+      "sampled_5b_internal_duplicates": 0,
+      "overlap_count": 0
+    },
+    {
+      "stratum": "imgvr_untagged",
+      "train_300b_records": 655307,
+      "train_300b_internal_duplicates": 0,
+      "sampled_5b_records": 10997,
+      "sampled_5b_internal_duplicates": 0,
+      "overlap_count": 0
+    },
+    {
+      "stratum": "metagenomes",
+      "train_300b_records": 17859306,
+      "train_300b_internal_duplicates": 0,
+      "sampled_5b_records": 298466,
+      "sampled_5b_internal_duplicates": 0,
+      "overlap_count": 0
+    },
+    {
+      "stratum": "mrna",
+      "train_300b_records": 12204550,
+      "train_300b_internal_duplicates": 0,
+      "sampled_5b_records": 202723,
+      "sampled_5b_internal_duplicates": 0,
+      "overlap_count": 0
+    },
+    {
+      "stratum": "mrna_splice_promoter",
+      "train_300b_records": 7741923,
+      "train_300b_internal_duplicates": 0,
+      "sampled_5b_records": 129046,
+      "sampled_5b_internal_duplicates": 0,
+      "overlap_count": 0
+    },
+    {
+      "stratum": "ncrna",
+      "train_300b_records": 7296830,
+      "train_300b_internal_duplicates": 0,
+      "sampled_5b_records": 120217,
+      "sampled_5b_internal_duplicates": 0,
+      "overlap_count": 0
+    },
+    {
+      "stratum": "organelle",
+      "train_300b_records": 17159,
+      "train_300b_internal_duplicates": 0,
+      "sampled_5b_records": 278,
+      "sampled_5b_internal_duplicates": 0,
+      "overlap_count": 0
+    },
+    {
+      "stratum": "promoters",
+      "train_300b_records": 99318,
+      "train_300b_internal_duplicates": 0,
+      "sampled_5b_records": 1655,
+      "sampled_5b_internal_duplicates": 0,
+      "overlap_count": 0
+    }
+  ],
+  "sampled_integrity": {
+    "output_prefix": "s3://marin-us-east-02a/MarinDNA/data/validation/opengenome2-phase1-sampled-5b-v1",
+    "passed": true,
+    "output_shards": 194,
+    "records": 814696,
+    "actual_bp": 4994996772,
+    "actual_tokens": 4995811468,
+    "contiguous_source_ids": true,
+    "zstd_verified": true,
+    "non_empty_text_verified": true,
+    "bp_equals_text_len_verified": true
+  },
+  "official_integrity": {
+    "output_prefix": "s3://marin-us-east-02a/MarinDNA/data/validation/opengenome2-phase1-official-v1",
+    "passed": true,
+    "output_shards": 9,
+    "records": 5210,
+    "actual_bp": 72440918,
+    "actual_tokens": 72446128,
+    "contiguous_source_ids": true,
+    "zstd_verified": true,
+    "non_empty_text_verified": true,
+    "bp_equals_text_len_verified": true
+  },
+  "official_completeness": {
+    "output_prefix": "s3://marin-us-east-02a/MarinDNA/data/validation/opengenome2-phase1-official-v1",
+    "passed": true,
+    "shards_checked": 9,
+    "records": 5210,
+    "actual_bp": 72440918,
+    "actual_tokens": 72446128,
+    "per_stratum": [
+      {
+        "stratum": "gtdb_v220_imgpr",
+        "hf_shard": "json/pretraining_or_both_phases/gtdb_v220_imgpr/data_gtdb_valid_chunk1.jsonl.gz",
+        "source_records": 50,
+        "exported_records": 50,
+        "source_bp": 1431395,
+        "exported_bp": 1431395,
+        "source_tokens": 1431445,
+        "exported_tokens": 1431445,
+        "exact_match": true
+      },
+      {
+        "stratum": "metagenomes",
+        "hf_shard": "json/pretraining_or_both_phases/metagenomes/data_metagenomics_valid_chunk1.jsonl.gz",
+        "source_records": 1000,
+        "exported_records": 1000,
+        "source_bp": 50494388,
+        "exported_bp": 50494388,
+        "source_tokens": 50495388,
+        "exported_tokens": 50495388,
+        "exact_match": true
+      },
+      {
+        "stratum": "imgvr_untagged",
+        "hf_shard": "json/pretraining_or_both_phases/imgvr_untagged/data_imgvr_valid_chunk1.jsonl.gz",
+        "source_records": 50,
+        "exported_records": 50,
+        "source_bp": 363466,
+        "exported_bp": 363466,
+        "source_tokens": 363516,
+        "exported_tokens": 363516,
+        "exact_match": true
+      },
+      {
+        "stratum": "mrna_splice_promoter",
+        "hf_shard": "json/pretraining_or_both_phases/mrna_splice_promoter/data_mrna_stitch_valid_chunk1.jsonl.gz",
+        "source_records": 1000,
+        "exported_records": 1000,
+        "source_bp": 3488490,
+        "exported_bp": 3488490,
+        "source_tokens": 3489490,
+        "exported_tokens": 3489490,
+        "exact_match": true
+      },
+      {
+        "stratum": "mrna",
+        "hf_shard": "json/pretraining_or_both_phases/mrna/data_mrna_valid_chunk1.jsonl.gz",
+        "source_records": 1000,
+        "exported_records": 1000,
+        "source_bp": 2142469,
+        "exported_bp": 2142469,
+        "source_tokens": 2143469,
+        "exported_tokens": 2143469,
+        "exact_match": true
+      },
+      {
+        "stratum": "eukaryotic_genic_windows",
+        "hf_shard": "json/pretraining_or_both_phases/eukaryotic_genic_windows/windows_5kb_valid_chunk1.jsonl.gz",
+        "source_records": 10,
+        "exported_records": 10,
+        "source_bp": 9296284,
+        "exported_bp": 9296284,
+        "source_tokens": 9296294,
+        "exported_tokens": 9296294,
+        "exact_match": true
+      },
+      {
+        "stratum": "organelle",
+        "hf_shard": "json/pretraining_or_both_phases/organelle/data_organelle_valid_chunk1.jsonl.gz",
+        "source_records": 100,
+        "exported_records": 100,
+        "source_bp": 3859718,
+        "exported_bp": 3859718,
+        "source_tokens": 3859818,
+        "exported_tokens": 3859818,
+        "exact_match": true
+      },
+      {
+        "stratum": "ncrna",
+        "hf_shard": "json/pretraining_or_both_phases/ncrna/data_ncrna_valid_chunk1.jsonl.gz",
+        "source_records": 1000,
+        "exported_records": 1000,
+        "source_bp": 764708,
+        "exported_bp": 764708,
+        "source_tokens": 765708,
+        "exported_tokens": 765708,
+        "exact_match": true
+      },
+      {
+        "stratum": "promoters",
+        "hf_shard": "json/pretraining_or_both_phases/promoters/data_promoters_valid_chunk1.jsonl.gz",
+        "source_records": 1000,
+        "exported_records": 1000,
+        "source_bp": 600000,
+        "exported_bp": 600000,
+        "source_tokens": 601000,
+        "exported_tokens": 601000,
+        "exact_match": true
+      }
+    ]
+  }
+}
