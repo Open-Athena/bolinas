@@ -1,0 +1,82 @@
+{
+  "mode": "resume_test",
+  "eligible_for_acceptance": true,
+  "git_sha": "9fa62fcb3771eafd71c666299dcd0ecd31dca36a",
+  "staged_lock_sha256": "47cc7e9e97ace13e680f651064ebdc0124035425df0c7b6b12f2f0e1836a383b",
+  "staged_source_sha256": "b781f9710bb3413fc6355f2a52e80990b47f3ea88df974ce78c99816fb6b7e8f",
+  "data_prefix": "s3://marin-us-east-02a/MarinDNA/data/opengenome2/phase1-300b-v1",
+  "checkpoint_root": "s3://marin-us-east-08a/tmp/ttl=1d/mdna2-issue611-r4-resume/ckpt",
+  "sigterm_preempted": true,
+  "committed_marker_step": 203,
+  "committed_marker_uri": "s3://marin-us-east-08a/tmp/ttl=1d/mdna2-issue611-r4-resume/ckpt/step_00000203",
+  "loaded_checkpoint_step": 203,
+  "loaded_checkpoint_uri": "s3://marin-us-east-08a/tmp/ttl=1d/mdna2-issue611-r4-resume/ckpt/step_00000203",
+  "phase1_final_step": 203,
+  "phase2_final_step": 400,
+  "total_steps_logged": 400,
+  "loss_before_resume": 1.2793705463409424,
+  "loss_after_resume": 1.2747492790222168,
+  "boundary_jump": 0.004621267318725586,
+  "max_pre_step_delta": 0.08125579357147217,
+  "smooth_loss_continuity": true,
+  "boundary_trace": [
+    {
+      "step": 198,
+      "loss": 1.2552870512008667,
+      "bpb": 1.8109964036596207
+    },
+    {
+      "step": 199,
+      "loss": 1.2529805898666382,
+      "bpb": 1.807668883330727
+    },
+    {
+      "step": 200,
+      "loss": 1.2655158042907715,
+      "bpb": 1.825753375016904
+    },
+    {
+      "step": 201,
+      "loss": 1.26651930809021,
+      "bpb": 1.8272011249718672
+    },
+    {
+      "step": 202,
+      "loss": 1.2793705463409424,
+      "bpb": 1.8457415426654813
+    },
+    {
+      "step": 203,
+      "loss": 1.2747492790222168,
+      "bpb": 1.8390744632221336
+    },
+    {
+      "step": 204,
+      "loss": 1.2599155902862549,
+      "bpb": 1.817673974044671
+    },
+    {
+      "step": 205,
+      "loss": 1.2602992057800293,
+      "bpb": 1.8182274142151476
+    },
+    {
+      "step": 206,
+      "loss": 1.2726165056228638,
+      "bpb": 1.8359975216155473
+    },
+    {
+      "step": 207,
+      "loss": 1.26050865650177,
+      "bpb": 1.8185295877327134
+    },
+    {
+      "step": 208,
+      "loss": 1.2626566886901855,
+      "bpb": 1.8216285431186103
+    }
+  ],
+  "replay_exact": true,
+  "verified_replay_samples": 3152,
+  "wandb_url": null
+}

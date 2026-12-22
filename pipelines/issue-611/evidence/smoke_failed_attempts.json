@@ -1,0 +1,36 @@
+{
+  "failed_smoke_attempts": [
+    {
+      "job_id": "/eczech/mdna2-smoke-1h100-p1",
+      "reason": "Offline uv cache miss: torch==2.16.0+cu132 absent from node /uv/cache (resolved via authorized online uv run --locked)"
+    },
+    {
+      "job_id": "/eczech/mdna2-smoke-io-cpu1",
+      "reason": "Offline uv cache miss: torch==2.16.0+cu132 absent from node /uv/cache"
+    },
+    {
+      "job_id": "/eczech/mdna2-smoke-1h100-p2",
+      "reason": "Staged source SHA mismatch because Iris DEFAULT_EXCLUDE omitted AGENTS.md/README.md"
+    },
+    {
+      "job_id": "/eczech/mdna2-smoke-1h100-p3",
+      "reason": "Staged source SHA mismatch because Iris DEFAULT_EXCLUDE omitted pipelines/issue-611/tests/"
+    },
+    {
+      "job_id": "/eczech/mdna2-smoke-io-cpu3",
+      "reason": "wandb 0.32.0 rejected WANDB_BASE_URL=https://forge.coreweave.com/wandb; required https://api.forge.coreweave.com"
+    },
+    {
+      "job_id": "/eczech/mdna2-smoke-io-cpu4",
+      "reason": "Cilium DNS egress allowlist blocked api.forge.coreweave.com until --egress-allow was added"
+    },
+    {
+      "job_id": "/eczech/mdna2-smoke-io-cpu5",
+      "reason": "CoreWeave Forge W&B returned [] for scan_history() while run.history(pandas=False) returned exact row"
+    },
+    {
+      "job_id": "/eczech/mdna2-smoke-io-cpu6",
+      "reason": "Same scan_history() bug before telemetry.py edit was applied"
+    }
+  ]
+}

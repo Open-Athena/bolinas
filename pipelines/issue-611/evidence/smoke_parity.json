@@ -1,0 +1,26 @@
+{
+  "gate": "parity_smoke",
+  "parity_scale": "smoke",
+  "preflight_smoke_only": true,
+  "eligible_for_acceptance": false,
+  "git_sha": "89d4512cc53391d38daf01d3bf9bba73700c5a6a",
+  "staged_lock_sha256": "47cc7e9e97ace13e680f651064ebdc0124035425df0c7b6b12f2f0e1836a383b",
+  "staged_source_sha256": "0d205c30a1d23d3e7d55160fc92091c58ec8d95105c2b8bcdd64eaedb53c72c8",
+  "gpu_name": "NVIDIA H100 80GB HBM3",
+  "torch_version": "2.16.0+cu132",
+  "grouped_mm_calls": 2,
+  "data_prefix": "synthetic_smoke",
+  "logits_max_abs_diff": 0.078125,
+  "logits_mean_abs_diff": 0.0014332731952890754,
+  "loss_abs_diff": 0.0,
+  "grad_max_abs_diff": 0.00390625,
+  "grad_cosine_similarity": 0.9999723304688751,
+  "worst_grad_param": "model.embed_tokens.weight",
+  "thresholds": {
+    "max_logits_abs_diff": 0.1,
+    "max_logits_mean_abs_diff": 0.01,
+    "max_loss_abs_diff": 0.02,
+    "max_grad_abs_diff": 0.1,
+    "min_grad_cosine_similarity": 0.999
+  }
+}

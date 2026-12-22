@@ -1,0 +1,30 @@
+{
+  "mode": "smoke_io",
+  "preflight_smoke_only": true,
+  "eligible_for_acceptance": false,
+  "git_sha": "9234d6c91701c3806a89f1002a9d5027ee3572a5",
+  "staged_lock_sha256": "47cc7e9e97ace13e680f651064ebdc0124035425df0c7b6b12f2f0e1836a383b",
+  "staged_source_sha256": "ab75e7e50e3e592a9bbddf5df6b05d2e8617b3a3e08624ef0eca8f7c1d27d0b7",
+  "data_prefix": "s3://marin-us-east-02a/MarinDNA/data/opengenome2/phase1-300b-v1",
+  "manifest_sha256": "7b88c1778f4af76ee7523e7de515564009bdeeada62240570b4b4f77e22620ae",
+  "manifest_canonical_sha256": "dac2b49093e6a5fd6710ae5e52e261a4d462cf16bf68e9c687088a64933516e7",
+  "inventory_sha256": "0872399e18ec66d85ad717bf2e53e9d3d42d78b6de5d88634f50760e21ca7f25",
+  "eligible_shards": 194,
+  "touched_shards": [
+    "s3://marin-us-east-02a/MarinDNA/data/opengenome2/phase1-300b-v1/data/stratum=mrna_splice_promoter/part-00005.parquet"
+  ],
+  "touched_strata": [
+    "mrna_splice_promoter"
+  ],
+  "sample_batch_shape": [
+    1,
+    256
+  ],
+  "sample_batch_sha256": "c4d8a137461614b0c583fc1b41201c2d2baa3d7fc231d3d69d76d4d26c1e664d",
+  "wandb_url": "https://forge.coreweave.com/wandb/eric-czech/marin-dna-2/runs/whazydbo",
+  "wandb_verification": {
+    "wandb_run_path": "eric-czech/marin-dna-2/whazydbo",
+    "remote_history_rows": 1,
+    "local_history_rows": 1
+  }
+}
