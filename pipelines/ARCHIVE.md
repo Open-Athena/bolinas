@@ -6,6 +6,15 @@ Inspect any entry: `git fetch origin <ref> && git show <ref>:<path>`
 
 ---
 
+## issue-618 · Decontaminated OpenGenome2 Phase 1 validation split
+
+- **Ref:** `refs/archive/issue-618` · **Commit:** [`22c2381d`](https://github.com/Open-Athena/marin-dna/tree/03555f01c55cdb7bf229a01dfb29f8775aa12639/pipelines/issue-618) · **PR:** `#619` · **Path:** `pipelines/issue-618/`
+- **Scope:** Full `100%` (`194/194` training shards, `299,923,651,217` bp, `2,989,747,605` alignments folded) `mmseqs2` decontamination of `opengenome2-phase1-sampled-5b-v1` against `phase1-300b-v1` across all 9 Phase 1 strata (`uniform_without_replacement_across_all_windows` candidate sampling; `100%` of `organelle`, `promoters`, `eukaryotic_genic_windows`, and `imgvr_untagged` exhausted), plus read-only audit of `opengenome2-phase1-official-v1` (`18,912` windows, `72.43M` bp). Exported `35,399` clean 8 kb windows (`124,606,697` bp; `5,143` novel + `30,256` homologous) under the middle rule (`≥10%` bp or `≥250 bp` span at `≥90%` id).
+- **Outputs:** `s3://marin-us-east-02a/MarinDNA/data/validation/opengenome2-phase1-decontam-v1/`: `data/stratum=<id>/part-00000.parquet` (`39.72 MB` Zstd across 9 strata), `candidate_overlap.parquet` (`6.34 MB`, `330,519` scanned candidates), `manifest.json`, `overlap_summary.json`.
+- **Implementation:** 16 parallel Iris scan tasks (`g00`..`g05` on `cw-us-east-02a`, `g06`..`g15` on `cw-rno2a`; `--user eczech --priority batch`) running bundled static Linux x86_64 AVX2 `mmseqs` (`--search-type 3 --strand 2 --mask-lower-case 1 --cov-mode 2 --min-seq-id 0.5 -c 0.1 -e 1e-3 --max-seqs 1000`, `1 kb` query tiles, `32 kb + 2 kb` target tiles) with `1d` TTL partials under `s3://marin-us-east-08a/tmp/ttl=1d/...`; `mmseqs` binary staged at runtime and excluded from git.
+- **Quirks & gotchas:** Parse MMseqs2 `convertalis` `fident` in `float64` (never `float32`) before basis-point flooring or threshold comparison because `float32` rounds exact `0.700`/`0.900`/`0.950` downward (`0.899999976`); enforce commutative equal-`bits` tie-breaking across shard-group merges; use `uniform_without_replacement_across_all_windows` across all shards to avoid length-ordered shard bias without `bp^2` double-weighting; inherits `uv` overrides `marin-finelog==0.2.101.dev50424389447` and `httpx>=0.28.1,<1`.
+- **Verification:** `pytest` (19 tests), `ruff`, `mypy src tests`; Iris synthetic MMseqs2 sanity (`5/5` passed: strand 2, lowercase masking, `32 kb + 2 kb` boundary recovery); Iris `verify-output` (`all_passed: true`, `0` `@`/length/rule/tier/ID violations); byte-deterministic SVG regeneration; exact artifacts in `pipelines/issue-618/evidence/{manifest,overlap_summary,query_manifest,sanity_results,verify_report}.json` and `pipelines/issue-618/assets/{fig1_overlap_landscape,fig2_thresholds_and_yield,fig3_official_valid_overlap}.svg`.
+
 ## issue-613 · OpenGenome2 Phase 1 validation splits
 
 - **Ref:** `refs/archive/issue-613` · **Commit:** [`c0757d1c`](https://github.com/Open-Athena/marin-dna/tree/c0757d1c0a93abe28b237bb0c8063c8803a15f5b/pipelines/issue-613) · **PR:** `#614` · **Path:** `pipelines/issue-613/`
