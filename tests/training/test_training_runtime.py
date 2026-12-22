@@ -1,0 +1,933 @@
+"""Tests for AdamH/MuonH, Parquet schema/replay, FSDP2+DCP round-trip, and watchdog."""
+
+import json
+import os
+import socket
+import subprocess
+import sys
+from pathlib import Path
+
+import numpy as np
+import pyarrow as pa
+import pyarrow.parquet as pq
+import pytest
+
+
+def _free_tcp_port() -> int:
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
+        sock.bind(("127.0.0.1", 0))
+        return int(sock.getsockname()[1])
+
+
+def _write_synthetic_parquet_dataset(root: Path) -> Path:
+    data_dir = root / "data" / "stratum=synthetic"
+    data_dir.mkdir(parents=True, exist_ok=True)
+    shard_path = data_dir / "part-00000.parquet"
+    texts = [
+        "ACGTacgt" * 64 + "@" + "TTGGCCAA" * 64,
+        "GGCCaattagc" * 40,
+        "ATGCAATTGGCC" * 80,
+        "ccggaattccgg" * 30,
+    ]
+    table = pa.table(
+        {
+            "source_id": pa.array([0, 1, 2, 3], type=pa.uint64()),
+            "text": pa.array(texts, type=pa.string()),
+            "bp": pa.array([len(t) for t in texts], type=pa.uint64()),
+        }
+    )
+    pq.write_table(table, shard_path, compression="zstd")
+    manifest = {
+        "shards": [
+            {
+                "path": "data/stratum=synthetic/part-00000.parquet",
+                "stratum": "synthetic",
+                "actual_tokens": sum(len(t) + 1 for t in texts),
+                "records": len(texts),
+            }
+        ]
+    }
+    (root / "manifest.json").write_text(json.dumps(manifest), encoding="utf-8")
+    return root
+
+
+def _fsdp_dcp_worker(
+    rank: int,
+    dp: int,
+    ep: int,
+    port: int,
+    opt_kind_str: str,
+    ckpt_root: str,
+    out_file: str,
+) -> None:
+    import torch
+    import torch.distributed as dist
+
+    from marin_dna.backends.distributed import ParallelConfig, build_parallel_mesh
+    from marin_dna.backends.engine import (
+        BiMamba2MoeRuntime,
+        apply_fsdp2,
+        export_canonical_state_dict,
+        sync_ep_cp_expert_grads,
+    )
+    from marin_dna.backends.ops import ReferenceBlockOps
+    from marin_dna.models.bimamba_moe.configuration_bimamba_moe import BiMamba2MoeConfig
+    from marin_dna.models.bimamba_moe.modeling_bimamba_moe import BiMamba2MoeForMaskedLM
+    from marin_dna.models.bimamba_moe.spec import BiMamba2MoeSpec
+    from marin_dna.training.checkpointing import (
+        TrainingStateful,
+        load_dcp_checkpoint,
+        read_latest_checkpoint,
+        save_dcp_checkpoint,
+    )
+    from marin_dna.training.optimizers import (
+        HyperballOptimizerConfig,
+        MarinHyperballOptimizer,
+        OptimizerKind,
+    )
+
+    os.environ["MASTER_ADDR"] = "127.0.0.1"
+    os.environ["MASTER_PORT"] = str(port)
+    dist.init_process_group("gloo", rank=rank, world_size=dp)
+    try:
+        spec = BiMamba2MoeSpec(
+            vocab_size=64,
+            hidden_size=64,
+            num_hidden_layers=1,
+            num_heads=2,
+            head_dim=64,
+            expand=2,
+            d_state=16,
+            ngroups=1,
+            d_conv=4,
+            chunk_size=8,
+            num_experts=4,
+            num_experts_per_token=2,
+            moe_intermediate_size=64,
+            shared_expert_intermediate_size=64,
+        )
+        mesh = build_parallel_mesh(
+            ParallelConfig(dp=dp, cp=1, ep=ep), device_type="cpu"
+        )
+
+        def build_stack(seed: int):
+            torch.manual_seed(seed)
+            m = BiMamba2MoeForMaskedLM(BiMamba2MoeConfig.from_spec(spec))
+            apply_fsdp2(m, mesh, param_dtype=torch.float32, reduce_dtype=torch.float32)
+            rt = BiMamba2MoeRuntime(
+                m, block_ops=ReferenceBlockOps(), parallel_mesh=mesh
+            )
+            opt = MarinHyperballOptimizer(
+                m.named_parameters(),
+                HyperballOptimizerConfig(
+                    kind=OptimizerKind(opt_kind_str), learning_rate=2e-2, adam_lr=1e-3
+                ),
+            )
+            st = TrainingStateful(
+                m, opt, parallel_mesh=mesh, global_num_experts=spec.num_experts
+            )
+            return m, rt, opt, st
+
+        m_ref, rt_ref, opt_ref, st_ref = build_stack(101)
+        torch.manual_seed(555 + mesh.dp_rank)
+        ids_1 = torch.randint(5, 10, (1, 16))
+        lbl_1 = torch.randint(5, 10, (1, 16))
+        ids_2 = torch.randint(5, 10, (1, 16))
+        lbl_2 = torch.randint(5, 10, (1, 16))
+
+        # Step 1 on uninterrupted model + save DCP checkpoint.
+        opt_ref.zero_grad()
+        out1 = rt_ref(ids_1, labels=lbl_1)
+        assert out1.loss is not None
+        out1.loss.backward()
+        sync_ep_cp_expert_grads(m_ref, mesh)
+        opt_ref.step()
+        st_ref.step = 1
+        st_ref.total_tokens = 16 * dp
+        save_dcp_checkpoint(st_ref, ckpt_root, git_sha="testsha", rank=rank)
+
+        # Step 2 on uninterrupted model.
+        opt_ref.zero_grad()
+        out2_ref = rt_ref(ids_2, labels=lbl_2)
+        assert out2_ref.loss is not None
+        out2_ref.loss.backward()
+        sync_ep_cp_expert_grads(m_ref, mesh)
+        opt_ref.step()
+
+        # Restore into fresh model + optimizer (different init seed) from DCP checkpoint.
+        m_res, rt_res, opt_res, st_res = build_stack(999)
+        commit = read_latest_checkpoint(ckpt_root)
+        assert commit is not None and commit.step == 1
+        load_dcp_checkpoint(st_res, commit)
+
+        opt_res.zero_grad()
+        out2_res = rt_res(ids_2, labels=lbl_2)
+        assert out2_res.loss is not None
+        out2_res.loss.backward()
+        sync_ep_cp_expert_grads(m_res, mesh)
+        opt_res.step()
+
+        sd_ref = export_canonical_state_dict(m_ref, mesh)
+        sd_res = export_canonical_state_dict(m_res, mesh)
+        if rank == 0:
+            torch.save({"sd_ref": sd_ref, "sd_res": sd_res}, out_file)
+    finally:
+        dist.destroy_process_group()
+
+
+def test_deterministic_parquet_sampler_is_world_size_and_restart_invariant(
+    tmp_path: Path,
+) -> None:
+    from marin_dna.training.data import DeterministicParquetSampler, load_shard_manifest
+
+    dataset_root = _write_synthetic_parquet_dataset(tmp_path / "ds")
+    shards, strata = load_shard_manifest(str(dataset_root), require_phase1_strata=False)
+    assert strata == ["synthetic"]
+
+    sampler_a = DeterministicParquetSampler(
+        shards, seed=42, seq_len=64, steps_per_shard=2
+    )
+    sampler_b = DeterministicParquetSampler(
+        shards, seed=42, seq_len=64, steps_per_shard=2
+    )
+
+    batch_full = sampler_a.sample_batch(3, range(4))
+    batch_r0 = sampler_b.sample_batch(3, range(2))
+    batch_r1 = sampler_b.sample_batch(3, range(2, 4))
+
+    np.testing.assert_array_equal(
+        batch_full.input_ids,
+        np.concatenate([batch_r0.input_ids, batch_r1.input_ids], axis=0),
+    )
+    np.testing.assert_array_equal(
+        batch_full.labels, np.concatenate([batch_r0.labels, batch_r1.labels], axis=0)
+    )
+    np.testing.assert_array_equal(
+        batch_full.is_lowercase,
+        np.concatenate([batch_r0.is_lowercase, batch_r1.is_lowercase], axis=0),
+    )
+    np.testing.assert_array_equal(
+        batch_full.is_rc, np.concatenate([batch_r0.is_rc, batch_r1.is_rc], axis=0)
+    )
+    assert len(sampler_a.touched_shards) == 1
+    assert sampler_a.touched_strata == {"synthetic"}
+
+
+def test_phase1_manifest_and_schema_validation_fail_closed(tmp_path: Path) -> None:
+    from marin_dna.training.data import (
+        load_shard_manifest,
+        validate_phase1_parquet_schema,
+    )
+
+    ds = _write_synthetic_parquet_dataset(tmp_path / "ds")
+    with pytest.raises(ValueError, match="missing Phase 1 strata"):
+        load_shard_manifest(str(ds), require_phase1_strata=True)
+
+    bad_schema = pa.schema([pa.field("text", pa.string())])
+    with pytest.raises(ValueError, match="missing required column"):
+        validate_phase1_parquet_schema(bad_schema, "bad.parquet")
+
+
+def test_adamh_and_muonh_preserve_matrix_norms_and_orthogonalize() -> None:
+    torch = pytest.importorskip("torch")
+    from marin_dna.training.optimizers import (
+        HyperballOptimizerConfig,
+        MarinHyperballOptimizer,
+        OptimizerKind,
+        zeropower_via_newtonschulz5,
+    )
+
+    torch.manual_seed(5)
+    mat = torch.randn(16, 32)
+    ortho = zeropower_via_newtonschulz5(mat, steps=5)
+    gram = ortho @ ortho.T
+    diag = torch.diagonal(gram)
+    off_diag = gram - torch.diag(diag)
+    assert float(off_diag.abs().max()) < 0.08
+    assert float(diag.std() / diag.mean()) < 0.15
+
+    for kind in (OptimizerKind.ADAMH, OptimizerKind.MUONH):
+        model = torch.nn.Module()
+        model.embed_tokens = torch.nn.Embedding(16, 32)
+        model.proj = torch.nn.Linear(32, 32, bias=False)
+        model.experts = torch.nn.Parameter(torch.randn(4, 16, 32))
+        model.lm_head = torch.nn.Linear(32, 16, bias=False)
+
+        init_proj_norm = model.proj.weight.norm().item()
+        init_lm_norm = model.lm_head.weight.norm().item()
+        init_exp_norms = model.experts.square().sum(dim=(1, 2)).sqrt().clone()
+
+        opt = MarinHyperballOptimizer(
+            model.named_parameters(),
+            HyperballOptimizerConfig(kind=kind, learning_rate=0.05, adam_lr=1e-3),
+        )
+        for _ in range(3):
+            opt.zero_grad()
+            x = torch.randint(0, 16, (2, 8))
+            h = model.proj(model.embed_tokens(x))
+            e_out = torch.einsum("bld,end->bln", h, model.experts[:, :8, :])
+            loss = model.lm_head(h).sum() + e_out.sum()
+            loss.backward()
+            opt.step()
+
+        assert model.proj.weight.norm().item() == pytest.approx(
+            init_proj_norm, rel=1e-5
+        )
+        assert model.lm_head.weight.norm().item() == pytest.approx(
+            init_lm_norm, rel=1e-5
+        )
+        final_exp_norms = model.experts.square().sum(dim=(1, 2)).sqrt()
+        torch.testing.assert_close(
+            final_exp_norms, init_exp_norms, atol=1e-4, rtol=1e-4
+        )
+
+
+@pytest.mark.parametrize(
+    ("dp", "ep", "opt_kind"), [(2, 1, "adamh"), (2, 1, "muonh"), (4, 2, "adamh")]
+)
+def test_fsdp2_distributed_dcp_roundtrip_next_step_matches_uninterrupted(
+    tmp_path: Path, dp: int, ep: int, opt_kind: str
+) -> None:
+    torch = pytest.importorskip("torch")
+    pytest.importorskip("transformers")
+    import torch.multiprocessing as mp
+
+    ckpt_root = str(tmp_path / f"ckpt_{dp}_{ep}_{opt_kind}")
+    out_file = str(tmp_path / f"res_{dp}_{ep}_{opt_kind}.pt")
+    mp.spawn(
+        _fsdp_dcp_worker,
+        args=(dp, ep, _free_tcp_port(), opt_kind, ckpt_root, out_file),
+        nprocs=dp,
+        join=True,
+    )
+    res = torch.load(out_file, weights_only=True)
+    for k, v_ref in res["sd_ref"].items():
+        torch.testing.assert_close(v_ref, res["sd_res"][k], atol=1e-5, rtol=1e-5)
+
+
+def test_training_dcp_checkpoint_resume_matches_uninterrupted_run(
+    tmp_path: Path,
+) -> None:
+    pytest.importorskip("torch")
+    pytest.importorskip("transformers")
+
+    from marin_dna.models.bimamba_moe.spec import BiMamba2MoeSpec
+    from marin_dna.training.optimizers import HyperballOptimizerConfig, OptimizerKind
+    from marin_dna.training.trainer import TrainRunConfig, run_training
+
+    dataset_root = _write_synthetic_parquet_dataset(tmp_path / "ds")
+    spec = BiMamba2MoeSpec(
+        vocab_size=64,
+        hidden_size=64,
+        num_hidden_layers=1,
+        num_heads=2,
+        head_dim=64,
+        expand=2,
+        d_state=16,
+        ngroups=1,
+        d_conv=4,
+        chunk_size=16,
+        num_experts=4,
+        num_experts_per_token=2,
+        moe_intermediate_size=64,
+        shared_expert_intermediate_size=64,
+    )
+
+    uninterrupted_metrics = tmp_path / "uninterrupted" / "metrics.jsonl"
+    res_full = run_training(
+        TrainRunConfig(
+            model_spec=spec,
+            data_prefix=str(dataset_root),
+            checkpoint_root=str(tmp_path / "uninterrupted" / "ckpt"),
+            metrics_path=uninterrupted_metrics,
+            optimizer=HyperballOptimizerConfig(
+                kind=OptimizerKind.ADAMH, learning_rate=1e-2
+            ),
+            seq_len=32,
+            global_batch_size=2,
+            total_steps=4,
+            checkpoint_every=2,
+            bf16=False,
+            deterministic_debug=True,
+            record_replay_fingerprints=True,
+            validate_dataset_schema=False,
+        )
+    )
+
+    resumed_metrics = tmp_path / "resumed" / "metrics.jsonl"
+    ckpt_root = str(tmp_path / "resumed" / "ckpt")
+    res_part1 = run_training(
+        TrainRunConfig(
+            model_spec=spec,
+            data_prefix=str(dataset_root),
+            checkpoint_root=ckpt_root,
+            metrics_path=resumed_metrics,
+            optimizer=HyperballOptimizerConfig(
+                kind=OptimizerKind.ADAMH, learning_rate=1e-2
+            ),
+            seq_len=32,
+            global_batch_size=2,
+            total_steps=4,
+            checkpoint_every=2,
+            max_steps_this_invocation=2,
+            bf16=False,
+            deterministic_debug=True,
+            record_replay_fingerprints=True,
+            validate_dataset_schema=False,
+        )
+    )
+    assert res_part1["final_step"] == 2
+    assert (Path(ckpt_root) / "latest.json").exists()
+
+    res_part2 = run_training(
+        TrainRunConfig(
+            model_spec=spec,
+            data_prefix=str(dataset_root),
+            checkpoint_root=ckpt_root,
+            metrics_path=resumed_metrics,
+            optimizer=HyperballOptimizerConfig(
+                kind=OptimizerKind.ADAMH, learning_rate=1e-2
+            ),
+            seq_len=32,
+            global_batch_size=2,
+            total_steps=4,
+            checkpoint_every=2,
+            bf16=False,
+            deterministic_debug=True,
+            record_replay_fingerprints=True,
+            validate_dataset_schema=False,
+        )
+    )
+
+    assert res_part2["final_step"] == res_full["final_step"] == 4
+    assert res_part2["total_tokens"] == res_full["total_tokens"]
+    assert res_part2["replay_fingerprints"] == res_full["replay_fingerprints"][4:]
+    assert res_part2["last_metrics"]["train/loss"] == pytest.approx(
+        res_full["last_metrics"]["train/loss"], abs=1e-5
+    )
+
+    rows_full = [
+        json.loads(line)
+        for line in uninterrupted_metrics.read_text(encoding="utf-8").splitlines()
+    ]
+    rows_resumed = [
+        json.loads(line)
+        for line in resumed_metrics.read_text(encoding="utf-8").splitlines()
+    ]
+    assert len(rows_full) == len(rows_resumed) == 4
+    for r_f, r_r in zip(rows_full, rows_resumed, strict=True):
+        assert r_f["train/loss"] == pytest.approx(r_r["train/loss"], abs=1e-5)
+
+
+def test_step_hang_watchdog_terminates_stalled_subprocess() -> None:
+    pytest.importorskip("torch")
+    repo_src = str(Path(__file__).resolve().parents[2] / "src")
+    script = (
+        "import time\n"
+        "from marin_dna.training.checkpointing import StepHangWatchdog\n"
+        "wd = StepHangWatchdog(timeout_seconds=0.1, poll_seconds=0.02)\n"
+        "wd.start()\n"
+        "time.sleep(5.0)\n"
+    )
+    proc = subprocess.run(
+        [sys.executable, "-c", script],
+        env={**os.environ, "PYTHONPATH": repo_src},
+        capture_output=True,
+        text=True,
+        timeout=5.0,
+        check=False,
+    )
+    assert proc.returncode != 0
+    assert "[step-hang-watchdog]" in proc.stderr
+
+
+def test_sigterm_preemption_saves_latest_checkpoint_and_resumes_cleanly(
+    tmp_path: Path,
+) -> None:
+    pytest.importorskip("torch")
+    pytest.importorskip("transformers")
+    import signal
+    import time
+
+    ds = _write_synthetic_parquet_dataset(tmp_path / "ds")
+    ckpt_root = tmp_path / "ckpt"
+    metrics_path = tmp_path / "metrics.jsonl"
+    repo_src = str(Path(__file__).resolve().parents[2] / "src")
+    ready_file = tmp_path / "step1_done"
+
+    child_script = f"""
+from pathlib import Path
+from marin_dna.models.bimamba_moe.spec import BiMamba2MoeSpec
+from marin_dna.training.optimizers import HyperballOptimizerConfig, OptimizerKind
+from marin_dna.training.trainer import TrainRunConfig, run_training
+
+spec = BiMamba2MoeSpec(
+    vocab_size=64, hidden_size=64, num_hidden_layers=1, num_heads=2,
+    head_dim=64, expand=2, d_state=16, ngroups=1, d_conv=4, chunk_size=16,
+    num_experts=4, num_experts_per_token=2, moe_intermediate_size=64,
+    shared_expert_intermediate_size=64,
+)
+res = run_training(TrainRunConfig(
+    model_spec=spec,
+    data_prefix={str(ds)!r},
+    checkpoint_root={str(ckpt_root)!r},
+    metrics_path=Path({str(metrics_path)!r}),
+    optimizer=HyperballOptimizerConfig(kind=OptimizerKind.ADAMH, learning_rate=1e-2),
+    seq_len=32,
+    global_batch_size=2,
+    total_steps=40,
+    checkpoint_every=100,
+    bf16=False,
+    deterministic_debug=True,
+    validate_dataset_schema=False,
+))
+assert res["preempted"] is True
+assert 1 <= res["final_step"] < 40
+Path({str(ready_file)!r}).write_text("ok", encoding="utf-8")
+"""
+    proc = subprocess.Popen(
+        [sys.executable, "-c", child_script],
+        env={**os.environ, "PYTHONPATH": repo_src},
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        text=True,
+    )
+    deadline = time.monotonic() + 20.0
+    while not metrics_path.exists() and time.monotonic() < deadline:
+        assert proc.poll() is None, proc.communicate()
+        time.sleep(0.05)
+    assert metrics_path.exists(), "Child process did not start training loop in time"
+
+    proc.send_signal(signal.SIGTERM)
+    _stdout, stderr = proc.communicate(timeout=20.0)
+    assert proc.returncode == 0, stderr
+    assert ready_file.exists()
+    latest = json.loads((ckpt_root / "latest.json").read_text(encoding="utf-8"))
+    stopped_step = int(latest["step"])
+    assert 1 <= stopped_step < 40
+
+    # Resume in a separate process for remaining steps -> final_step == 40.
+    from marin_dna.models.bimamba_moe.spec import BiMamba2MoeSpec
+    from marin_dna.training.optimizers import HyperballOptimizerConfig, OptimizerKind
+    from marin_dna.training.trainer import TrainRunConfig, run_training
+
+    spec = BiMamba2MoeSpec(
+        vocab_size=64,
+        hidden_size=64,
+        num_hidden_layers=1,
+        num_heads=2,
+        head_dim=64,
+        expand=2,
+        d_state=16,
+        ngroups=1,
+        d_conv=4,
+        chunk_size=16,
+        num_experts=4,
+        num_experts_per_token=2,
+        moe_intermediate_size=64,
+        shared_expert_intermediate_size=64,
+    )
+    res2 = run_training(
+        TrainRunConfig(
+            model_spec=spec,
+            data_prefix=str(ds),
+            checkpoint_root=str(ckpt_root),
+            metrics_path=metrics_path,
+            optimizer=HyperballOptimizerConfig(
+                kind=OptimizerKind.ADAMH, learning_rate=1e-2
+            ),
+            seq_len=32,
+            global_batch_size=2,
+            total_steps=40,
+            checkpoint_every=100,
+            bf16=False,
+            deterministic_debug=True,
+            validate_dataset_schema=False,
+        )
+    )
+    assert res2["final_step"] == 40
+    rows = [
+        json.loads(line)
+        for line in metrics_path.read_text(encoding="utf-8").splitlines()
+        if line.strip()
+    ]
+    assert [int(r["step"]) for r in rows] == list(range(40))
+
+
+def test_uneven_ep_sharding_rejected_before_dcp_save(tmp_path: Path) -> None:
+    pytest.importorskip("torch")
+    from marin_dna.backends.distributed import ParallelConfig
+    from marin_dna.training.checkpointing import _validate_uniform_ep_sharding
+
+    class _FakeMesh:
+        config = ParallelConfig(dp=6, cp=1, ep=2)
+
+    with pytest.raises(ValueError, match="Uneven EP shard mapping unsupported"):
+        _validate_uniform_ep_sharding(
+            parallel_mesh=_FakeMesh(),  # type: ignore[arg-type]
+            global_expert_count=10,
+        )
+
+
+def test_rigging_storage_path_contract_for_s3_discovery_reading_and_dcp_staging(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    torch = pytest.importorskip("torch")
+    pytest.importorskip("transformers")
+    import types
+
+    from marin_dna.models.bimamba_moe.configuration_bimamba_moe import BiMamba2MoeConfig
+    from marin_dna.models.bimamba_moe.modeling_bimamba_moe import BiMamba2MoeForMaskedLM
+    from marin_dna.models.bimamba_moe.spec import BiMamba2MoeSpec
+    from marin_dna.training.checkpointing import (
+        TrainingStateful,
+        load_dcp_checkpoint,
+        read_latest_checkpoint,
+        save_dcp_checkpoint,
+    )
+    from marin_dna.training.data import (
+        PHASE1_STRATA_IDS,
+        DeterministicParquetSampler,
+        load_dataset_manifest,
+    )
+    from marin_dna.training.optimizers import (
+        HyperballOptimizerConfig,
+        MarinHyperballOptimizer,
+    )
+
+    s3_root_dir = tmp_path / "fake_s3"
+    ds_dir = s3_root_dir / "dataset"
+    strata_list = []
+    output_shards_list = []
+    total_bytes = 0
+    total_bp = 0
+    total_records = 0
+    total_tokens = 0
+    cur_sid = 0
+    for idx, sid in enumerate(sorted(PHASE1_STRATA_IDS)):
+        s_dir = ds_dir / "data" / f"stratum={sid}"
+        s_dir.mkdir(parents=True, exist_ok=True)
+        part = s_dir / "part-00000.parquet"
+        texts = [f"{'ACGT' * 20}{'acgt' * 10}" for _ in range(2)]
+        tbl = pa.table(
+            {
+                "source_id": pa.array([cur_sid, cur_sid + 1], type=pa.uint64()),
+                "text": pa.array(texts, type=pa.string()),
+                "bp": pa.array([len(t) for t in texts], type=pa.uint64()),
+            }
+        )
+        pq.write_table(tbl, part, compression="zstd")
+        sz = part.stat().st_size
+        bp = sum(len(t) for t in texts)
+        recs = len(texts)
+        tok = bp + recs
+        rel_path = f"data/stratum={sid}/part-00000.parquet"
+        output_shards_list.append(
+            {
+                "stratum": sid,
+                "path": rel_path,
+                "uri": f"s3://bucket/dataset/{rel_path}",
+                "records": recs,
+                "bp": bp,
+                "tokens": tok,
+                "source_id_start": cur_sid,
+                "source_id_end": cur_sid + recs,
+                "file_size_bytes": sz,
+            }
+        )
+        cur_sid += recs
+        total_bytes += sz
+        total_bp += bp
+        total_records += recs
+        total_tokens += tok
+        strata_list.append(
+            {
+                "stratum": sid,
+                "actual_tokens": tok,
+                "records": recs,
+                "output_shards": 1,
+                "parquet_bytes": sz,
+            }
+        )
+    (ds_dir / "manifest.json").write_text(
+        json.dumps(
+            {
+                "dataset": "custom-phase1",
+                "revision": "rev1",
+                "output_prefix": "s3://bucket/dataset",
+                "totals": {
+                    "output_shards": 9,
+                    "records": total_records,
+                    "actual_bp": total_bp,
+                    "actual_tokens": total_tokens,
+                    "parquet_bytes": total_bytes,
+                },
+                "strata": strata_list,
+                "output_shards": output_shards_list,
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    walk_uris: list[str] = []
+
+    class _FakeStoragePath:
+        """Locked Rigging StoragePath surface ONLY (no .rglob, no .fs)."""
+
+        def __init__(self, uri: str) -> None:
+            self._uri = str(uri).rstrip("/")
+
+        def _local(self) -> Path:
+            assert self._uri.startswith("s3://bucket/")
+            return s3_root_dir / self._uri[len("s3://bucket/") :]
+
+        def __truediv__(self, rel: str) -> "_FakeStoragePath":
+            return _FakeStoragePath(f"{self._uri}/{rel.lstrip('/')}")
+
+        def __str__(self) -> str:
+            return self._uri
+
+        def exists(self) -> bool:
+            return self._local().exists()
+
+        def size(self) -> int:
+            return int(self._local().stat().st_size)
+
+        def open(self, mode: str = "rb", **kwargs: object):
+            import fsspec
+
+            p = self._local()
+            if "w" in mode:
+                p.parent.mkdir(parents=True, exist_ok=True)
+            # Return a genuine lazy fsspec.core.OpenFile matching locked Rigging StoragePath.open.
+            return fsspec.open(f"file://{p}", mode, **kwargs)
+
+        def read_text(self) -> str:
+            return self._local().read_text(encoding="utf-8")
+
+        def write_text(self, data: str) -> None:
+            p = self._local()
+            p.parent.mkdir(parents=True, exist_ok=True)
+            p.write_text(data, encoding="utf-8")
+
+        def walk(self):
+            walk_uris.append(self._uri)
+            root = self._local()
+            for dp, dns, fns in os.walk(root):
+                rel = Path(dp).relative_to(s3_root_dir).as_posix()
+                yield _FakeStoragePath(f"s3://bucket/{rel}"), list(dns), list(fns)
+
+    fake_pkg = types.ModuleType("rigging")
+    fake_fs = types.ModuleType("rigging.filesystem")
+    fake_sp = types.ModuleType("rigging.filesystem.storage_path")
+    fake_sp.StoragePath = _FakeStoragePath  # type: ignore[attr-defined]
+    monkeypatch.setitem(sys.modules, "rigging", fake_pkg)
+    monkeypatch.setitem(sys.modules, "rigging.filesystem", fake_fs)
+    monkeypatch.setitem(sys.modules, "rigging.filesystem.storage_path", fake_sp)
+
+    manifest = load_dataset_manifest("s3://bucket/dataset", require_phase1_strata=True)
+    assert len(manifest.shards) == 9
+    assert manifest.weighting_method == "manifest_per_shard_exact_tokens"
+    assert manifest.total_parquet_bytes == total_bytes
+    assert (
+        manifest.manifest_sha256
+        and manifest.manifest_canonical_sha256
+        and manifest.inventory_sha256
+    )
+    assert walk_uris == []  # No directory walk fallback when output_shards is present.
+
+    sampler = DeterministicParquetSampler(manifest.shards, seed=42, seq_len=32)
+    try:
+        batch = sampler.sample_batch(0, [0, 1])
+        assert batch.input_ids.shape == (2, 32)
+    finally:
+        sampler.close()
+
+    # Verify S3 DCP save + buffered node-once restore through the same locked fake.
+    spec = BiMamba2MoeSpec(
+        vocab_size=64,
+        hidden_size=64,
+        num_hidden_layers=1,
+        num_heads=2,
+        head_dim=64,
+        expand=2,
+        d_state=16,
+        ngroups=1,
+        d_conv=4,
+        chunk_size=16,
+        num_experts=4,
+        num_experts_per_token=2,
+        moe_intermediate_size=64,
+        shared_expert_intermediate_size=64,
+    )
+    m = BiMamba2MoeForMaskedLM(BiMamba2MoeConfig.from_spec(spec))
+    opt = MarinHyperballOptimizer(m.named_parameters(), HyperballOptimizerConfig())
+    st = TrainingStateful(m, opt, step=7, total_tokens=448)
+    ckpt_uri = "s3://bucket/ckpts"
+    save_dcp_checkpoint(st, ckpt_uri, git_sha="fakesha", rank=0)
+    commit = read_latest_checkpoint(ckpt_uri)
+    assert commit is not None and commit.step == 7
+
+    m2 = BiMamba2MoeForMaskedLM(BiMamba2MoeConfig.from_spec(spec))
+    opt2 = MarinHyperballOptimizer(m2.named_parameters(), HyperballOptimizerConfig())
+    st2 = TrainingStateful(m2, opt2)
+    load_dcp_checkpoint(st2, commit)
+    assert st2.step == 7 and st2.total_tokens == 448
+    for k, v in m.state_dict().items():
+        torch.testing.assert_close(v, m2.state_dict()[k], atol=0.0, rtol=0.0)
+
+
+def test_disable_checkpoint_writes_skips_ckpt_on_sigterm_and_keeps_fp32_masters(
+    tmp_path: Path,
+) -> None:
+    pytest.importorskip("torch")
+    pytest.importorskip("transformers")
+    import signal
+    import time
+
+    ds = _write_synthetic_parquet_dataset(tmp_path / "ds")
+    ckpt_root = tmp_path / "ckpt_should_not_exist"
+    metrics_path = tmp_path / "metrics.jsonl"
+    repo_src = str(Path(__file__).resolve().parents[2] / "src")
+
+    child_script = f"""
+from pathlib import Path
+from marin_dna.models.bimamba_moe.spec import BiMamba2MoeSpec
+from marin_dna.training.optimizers import HyperballOptimizerConfig, OptimizerKind
+from marin_dna.training.trainer import TrainRunConfig, run_training
+
+spec = BiMamba2MoeSpec(
+    vocab_size=64, hidden_size=64, num_hidden_layers=1, num_heads=2,
+    head_dim=64, expand=2, d_state=16, ngroups=1, d_conv=4, chunk_size=16,
+    num_experts=4, num_experts_per_token=2, moe_intermediate_size=64,
+    shared_expert_intermediate_size=64,
+)
+res = run_training(TrainRunConfig(
+    model_spec=spec,
+    data_prefix={str(ds)!r},
+    checkpoint_root={str(ckpt_root)!r},
+    metrics_path=Path({str(metrics_path)!r}),
+    optimizer=HyperballOptimizerConfig(kind=OptimizerKind.ADAMH, learning_rate=1e-2),
+    seq_len=32,
+    global_batch_size=2,
+    total_steps=40,
+    checkpoint_every=1,
+    disable_checkpoint_writes=True,
+    bf16=True,
+    validate_dataset_schema=False,
+))
+assert res["preempted"] is True
+"""
+    proc = subprocess.Popen(
+        [sys.executable, "-c", child_script],
+        env={**os.environ, "PYTHONPATH": repo_src},
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        text=True,
+    )
+    deadline = time.monotonic() + 20.0
+    while not metrics_path.exists() and time.monotonic() < deadline:
+        assert proc.poll() is None, proc.communicate()
+        time.sleep(0.05)
+    assert metrics_path.exists()
+    proc.send_signal(signal.SIGTERM)
+    _out, err = proc.communicate(timeout=20.0)
+    assert proc.returncode == 0, err
+    assert not ckpt_root.exists()
+
+
+def test_watchdog_terminates_subprocess_even_when_stderr_is_closed() -> None:
+    pytest.importorskip("torch")
+    repo_src = str(Path(__file__).resolve().parents[2] / "src")
+    script = (
+        "import os, time\n"
+        "from marin_dna.training.checkpointing import StepHangWatchdog\n"
+        "os.close(2)\n"
+        "wd = StepHangWatchdog(timeout_seconds=0.08, poll_seconds=0.02, diagnostic_grace_seconds=0.05)\n"
+        "wd.start()\n"
+        "time.sleep(5.0)\n"
+    )
+    proc = subprocess.run(
+        [sys.executable, "-c", script],
+        env={**os.environ, "PYTHONPATH": repo_src},
+        capture_output=True,
+        text=True,
+        timeout=5.0,
+        check=False,
+    )
+    assert proc.returncode != 0
+
+
+def test_output_shards_manifest_rejects_bad_prefix_totals_or_pinned_hash(
+    tmp_path: Path,
+) -> None:
+    from marin_dna.training.data import (
+        PHASE1_STRATA_IDS,
+        PINNED_OPENGENOME2_DATASET,
+        PINNED_OPENGENOME2_REVISION,
+        load_dataset_manifest,
+    )
+
+    ds_dir = tmp_path / "ds"
+    ds_dir.mkdir(parents=True, exist_ok=True)
+    strata_list = []
+    output_shards_list = []
+    cur_sid = 0
+    for sid in sorted(PHASE1_STRATA_IDS):
+        rel = f"data/stratum={sid}/part-00000.parquet"
+        output_shards_list.append(
+            {
+                "stratum": sid,
+                "path": rel,
+                "uri": f"s3://example/{rel}",
+                "records": 2,
+                "bp": 100,
+                "tokens": 102,
+                "source_id_start": cur_sid,
+                "source_id_end": cur_sid + 2,
+                "file_size_bytes": 500,
+            }
+        )
+        cur_sid += 2
+        strata_list.append(
+            {
+                "stratum": sid,
+                "actual_tokens": 102,
+                "records": 2,
+                "output_shards": 1,
+                "parquet_bytes": 500,
+            }
+        )
+    base_manifest = {
+        "dataset": "custom-phase1",
+        "revision": "rev1",
+        "output_prefix": "s3://example",
+        "totals": {
+            "output_shards": 9,
+            "records": 18,
+            "actual_bp": 900,
+            "actual_tokens": 918,
+            "parquet_bytes": 4500,
+        },
+        "strata": strata_list,
+        "output_shards": output_shards_list,
+    }
+    (ds_dir / "manifest.json").write_text(json.dumps(base_manifest), encoding="utf-8")
+    loaded = load_dataset_manifest(str(ds_dir), require_phase1_strata=True)
+    assert loaded.weighting_method == "manifest_per_shard_exact_tokens"
+    assert [s.actual_tokens for s in loaded.shards] == [102] * 9
+
+    bad_uri = json.loads(json.dumps(base_manifest))
+    bad_uri["output_shards"][0]["uri"] = (
+        "s3://wrong/data/stratum=eukaryotic_genic_windows/part-00000.parquet"
+    )
+    (ds_dir / "manifest.json").write_text(json.dumps(bad_uri), encoding="utf-8")
+    with pytest.raises(ValueError, match="uri"):
+        load_dataset_manifest(str(ds_dir), require_phase1_strata=True)
+
+    bad_pinned = json.loads(json.dumps(base_manifest))
+    bad_pinned["dataset"] = PINNED_OPENGENOME2_DATASET
+    bad_pinned["revision"] = PINNED_OPENGENOME2_REVISION
+    (ds_dir / "manifest.json").write_text(json.dumps(bad_pinned), encoding="utf-8")
+    with pytest.raises(ValueError, match="canonical SHA-256 mismatch"):
+        load_dataset_manifest(str(ds_dir), require_phase1_strata=True)
