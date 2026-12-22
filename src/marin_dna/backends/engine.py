@@ -17,7 +17,13 @@ from marin_dna.backends.distributed import (
     ep_all_to_all_routed_moe,
     exact_global_qb_beta,
 )
-from marin_dna.backends.ops import BlockOps, ReferenceBlockOps
+from marin_dna.backends.ops import (
+    BlockOps,
+    MoeBackendKind,
+    ReferenceBlockOps,
+    TritonGroupedBlockOps,
+    use_bf16_grouped_mm,
+)
 from marin_dna.models.bimamba_moe.modeling_bimamba_moe import (
     BiMamba2MoeBlock,
     BiMamba2MoeForMaskedLM,
@@ -52,6 +58,10 @@ class BackendExecutionHooks:
     @property
     def ep_size(self) -> int:
         return self.parallel_mesh.config.ep if self.parallel_mesh is not None else 1
+
+    @property
+    def compute_local_qb(self) -> bool:
+        return False
 
     def serialize_reverse_branch(
         self, u_rev: torch.Tensor, fwd_out: torch.Tensor
@@ -141,6 +151,9 @@ class BackendExecutionHooks:
             return_final_states=return_final_states,
         )
 
+    def swiglu(self, gate: torch.Tensor, up: torch.Tensor) -> torch.Tensor:
+        return self.block_ops.swiglu(gate, up)
+
     def rms_norm_gated(
         self,
         x: torch.Tensor,
@@ -171,6 +184,14 @@ class BackendExecutionHooks:
         num_experts: int,
     ) -> torch.Tensor:
         if self.parallel_mesh is not None and self.ep_size > 1:
+            use_presorted = (
+                isinstance(self.block_ops, TritonGroupedBlockOps)
+                and self.block_ops.config.moe == MoeBackendKind.GROUPED_MM
+                and use_bf16_grouped_mm(x_flat)
+            )
+            if use_presorted:
+                assert isinstance(self.block_ops, TritonGroupedBlockOps)
+                self.block_ops.grouped_mm_calls += 1
             return ep_all_to_all_routed_moe(
                 x_flat,
                 selected_experts,
@@ -181,6 +202,7 @@ class BackendExecutionHooks:
                 num_experts=num_experts,
                 ep_mesh=self.parallel_mesh.ep_mesh,
                 routed_moe_fn=self.block_ops.routed_moe,
+                use_presorted_grouped_mm=use_presorted,
             )
         return self.block_ops.routed_moe(
             x_flat,
@@ -286,6 +308,28 @@ def apply_fsdp2(
             ignored_params=ignored,
         )
 
+    # Overlap layer i+1 AllGather with layer i compute in fwd, and layer i-1 in bwd.
+    fsdp_layers = [
+        m for m in model.model.layers if hasattr(m, "set_modules_to_forward_prefetch")
+    ]
+    for i, layer_mod in enumerate(fsdp_layers):
+        if i + 1 < len(fsdp_layers):
+            layer_mod.set_modules_to_forward_prefetch([fsdp_layers[i + 1]])  # type: ignore[operator]
+        if i > 0:
+            layer_mod.set_modules_to_backward_prefetch([fsdp_layers[i - 1]])  # type: ignore[operator]
+
+    if ep_size > 1 and dp_outer > 1:
+        fsdp_experts = [
+            _unwrap_block(m).moe.experts
+            for m in model.model.layers
+            if hasattr(_unwrap_block(m).moe.experts, "set_modules_to_forward_prefetch")
+        ]
+        for i, exp_mod in enumerate(fsdp_experts):
+            if i + 1 < len(fsdp_experts):
+                exp_mod.set_modules_to_forward_prefetch([fsdp_experts[i + 1]])  # type: ignore[operator]
+            if i > 0:
+                exp_mod.set_modules_to_backward_prefetch([fsdp_experts[i - 1]])  # type: ignore[operator]
+
 
 def _gather_tensor_or_dtensor(tensor: torch.Tensor) -> torch.Tensor:
     if hasattr(tensor, "full_tensor"):
@@ -325,23 +369,21 @@ def export_canonical_state_dict(
 def sync_ep_cp_expert_grads(
     model: BiMamba2MoeForMaskedLM, parallel_mesh: ParallelMesh | None
 ) -> None:
-    """Synchronize EP expert gradients across CP and normalize by ep * cp."""
+    """Normalize EP expert gradients by ep after all-to-all (sum) and edp FSDP2 (avg)."""
     if parallel_mesh is None or parallel_mesh.config.ep <= 1:
         return
-    cp_size = parallel_mesh.config.cp
     ep_size = parallel_mesh.config.ep
-    denom = float(ep_size * cp_size)
+    inv_ep = 1.0 / float(ep_size)
+    grads: list[torch.Tensor] = []
     for layer_mod in model.model.layers:
         layer = _unwrap_block(layer_mod)
         for p in layer.moe.experts.parameters():
             if p.grad is None:
                 continue
             g_local = p.grad.to_local() if hasattr(p.grad, "to_local") else p.grad
-            if cp_size > 1:
-                dist.all_reduce(
-                    g_local, op=dist.ReduceOp.SUM, group=parallel_mesh.cp_group
-                )
-            g_local.div_(denom)
+            grads.append(g_local)
+    if grads:
+        torch._foreach_mul_(grads, inv_ep)
 
 
 @torch.no_grad()
@@ -399,12 +441,16 @@ class BiMamba2MoeRuntime(nn.Module):
         self._exec_hooks: ExecutionHooks = BackendExecutionHooks(
             self.block_ops, parallel_mesh=parallel_mesh
         )
+        self.last_local_loss_sum: torch.Tensor | None = None
+        self.last_local_masked: torch.Tensor | None = None
 
     def forward(
         self,
         input_ids: torch.Tensor,
         attention_mask: torch.Tensor | None = None,
         labels: torch.Tensor | None = None,
+        *,
+        global_masked_override: torch.Tensor | None = None,
     ) -> BiMamba2MoeOutput:
         # Execute through self.model(...) so FSDP2 root, block, and expert hooks all fire.
         out = self.model(
@@ -417,6 +463,8 @@ class BiMamba2MoeRuntime(nn.Module):
         assert isinstance(out, BiMamba2MoeOutput)
 
         loss: torch.Tensor | None = None
+        self.last_local_loss_sum = None
+        self.last_local_masked = None
         if labels is not None:
             local_loss_sum = F.cross_entropy(
                 out.logits.float().reshape(-1, self.model.config.vocab_size),
@@ -425,22 +473,32 @@ class BiMamba2MoeRuntime(nn.Module):
                 reduction="sum",
             )
             local_masked = (labels != -100).sum(dtype=torch.float32)
+            self.last_local_loss_sum = local_loss_sum.detach()
+            self.last_local_masked = local_masked.detach()
             if (
                 self.parallel_mesh is not None
                 and self.parallel_mesh.config.world_size > 1
             ):
                 # Global token-weighted denominator across DP x CP so FSDP2 dp_cp AVG yields
                 # exact global masked cross-entropy gradients.
-                global_masked = local_masked.clone()
-                dist.all_reduce(
-                    global_masked,
-                    op=dist.ReduceOp.SUM,
-                    group=self.parallel_mesh.dp_cp_group,
-                )
+                if global_masked_override is not None:
+                    global_masked = global_masked_override
+                else:
+                    global_masked = local_masked.clone()
+                    dist.all_reduce(
+                        global_masked,
+                        op=dist.ReduceOp.SUM,
+                        group=self.parallel_mesh.dp_cp_group,
+                    )
                 dp_cp_size = float(self.parallel_mesh.config.world_size)
                 loss = local_loss_sum * (dp_cp_size / global_masked.clamp(min=1.0))
             else:
-                loss = local_loss_sum / local_masked.clamp(min=1.0)
+                denom = (
+                    global_masked_override
+                    if global_masked_override is not None
+                    else local_masked
+                )
+                loss = local_loss_sum / denom.clamp(min=1.0)
 
         return BiMamba2MoeOutput(
             loss=loss,

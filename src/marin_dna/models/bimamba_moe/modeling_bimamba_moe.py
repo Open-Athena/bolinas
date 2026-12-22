@@ -41,6 +41,9 @@ class ExecutionHooks(Protocol):
     @property
     def ep_size(self) -> int: ...
 
+    @property
+    def compute_local_qb(self) -> bool: ...
+
     def serialize_reverse_branch(
         self, u_rev: torch.Tensor, fwd_out: torch.Tensor
     ) -> torch.Tensor: ...
@@ -90,6 +93,8 @@ class ExecutionHooks(Protocol):
         initial_states: torch.Tensor | None,
         return_final_states: bool,
     ) -> torch.Tensor | tuple[torch.Tensor, torch.Tensor]: ...
+
+    def swiglu(self, gate: torch.Tensor, up: torch.Tensor) -> torch.Tensor: ...
 
     def rms_norm_gated(
         self,
@@ -442,8 +447,15 @@ class SwiGLUMlp(nn.Module):
         self.up_proj = nn.Linear(hidden_size, intermediate_size, bias=False)
         self.down_proj = nn.Linear(intermediate_size, hidden_size, bias=False)
 
-    def forward(self, x: torch.Tensor) -> torch.Tensor:
-        return self.down_proj(F.silu(self.gate_proj(x)) * self.up_proj(x))
+    def forward(
+        self, x: torch.Tensor, *, exec_hooks: ExecutionHooks | None = None
+    ) -> torch.Tensor:
+        gate = self.gate_proj(x)
+        up = self.up_proj(x)
+        act = (
+            exec_hooks.swiglu(gate, up) if exec_hooks is not None else F.silu(gate) * up
+        )
+        return self.down_proj(act)
 
 
 class BiMamba2RoutedExperts(nn.Module):
@@ -628,7 +640,7 @@ class BiMamba2MoeSparseMlp(nn.Module):
             x_flat, selected_experts, combine_weights, exec_hooks=exec_hooks
         )
         if self.shared_expert is not None:
-            routed_out = routed_out + self.shared_expert(x_flat)
+            routed_out = routed_out + self.shared_expert(x_flat, exec_hooks=exec_hooks)
 
         with torch.no_grad():
             if token_valid is None:
@@ -638,14 +650,32 @@ class BiMamba2MoeSparseMlp(nn.Module):
             else:
                 valid_flat = token_valid.reshape(-1).bool()
             s_minus_alpha = (router_logits - qb_alpha).detach()
-            qb_beta, _ = compute_qb_beta_local(
-                s_minus_alpha,
-                valid_flat,
-                num_experts_per_token=self.num_experts_per_token,
-                num_experts=self.num_experts,
+            if exec_hooks is None or exec_hooks.compute_local_qb:
+                qb_beta, _ = compute_qb_beta_local(
+                    s_minus_alpha,
+                    valid_flat,
+                    num_experts_per_token=self.num_experts_per_token,
+                    num_experts=self.num_experts,
+                )
+            else:
+                qb_beta = torch.empty(0, device=x_flat.device, dtype=torch.float32)
+            flat_sel = selected_experts.reshape(-1)
+            counts = torch.zeros(
+                self.num_experts, device=x_flat.device, dtype=torch.int64
             )
-            valid_experts = selected_experts[valid_flat].reshape(-1)
-            counts = torch.bincount(valid_experts, minlength=self.num_experts)
+            if token_valid is None:
+                ones = torch.ones(1, device=x_flat.device, dtype=torch.int64).expand_as(
+                    flat_sel
+                )
+                counts.scatter_add_(0, flat_sel, ones)
+            else:
+                valid_weights = (
+                    valid_flat.to(torch.int64)
+                    .unsqueeze(1)
+                    .expand_as(selected_experts)
+                    .reshape(-1)
+                )
+                counts.scatter_add_(0, flat_sel, valid_weights)
             stats = MoeLayerStats(
                 expert_counts=counts,
                 s_minus_alpha=s_minus_alpha,
