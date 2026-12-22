@@ -6,6 +6,15 @@ Inspect any entry: `git fetch origin <ref> && git show <ref>:<path>`
 
 ---
 
+## issue-613 · OpenGenome2 Phase 1 validation splits
+
+- **Ref:** `refs/archive/issue-613` · **Commit:** [`c0757d1c`](https://github.com/Open-Athena/marin-dna/tree/c0757d1c0a93abe28b237bb0c8063c8803a15f5b/pipelines/issue-613) · **PR:** `#614` · **Path:** `pipelines/issue-613/`
+- **Scope:** Export two Phase 1 validation datasets from pinned `arcinstitute/opengenome2` (`84d2a7e6`) across all 9 Phase 1 strata preserving case and `@` stitch markers: (1) 100% of all 9 `*_valid_chunk1.jsonl.gz` shards (`5,210` records, `72,446,128` Savanna reference tokens); (2) 5B target holdout (`seed=1001`, renormalized from 100.52% weights) across 194 `*_train_chunk*.jsonl.gz` shards excluding all `48,895,795` `(stratum, hf_shard, record_index)` entries in `phase1-300b-v1/sources.parquet` (`335,970,449` eligible records; realized `814,696` records, `4,995,811,468` tokens).
+- **Outputs:** `s3://marin-us-east-02a/MarinDNA/data/validation/opengenome2-phase1-official-v1/` (9 Zstd Parquet shards, `22,321,048` bytes, `sources.parquet`, `manifest.json`) and `s3://marin-us-east-02a/MarinDNA/data/validation/opengenome2-phase1-sampled-5b-v1/` (194 Zstd Parquet shards, `1,560,610,533` bytes, `sources.parquet`, `manifest.json`); schema `source_id: uint64`, `text: string`, `bp: uint64`.
+- **Implementation:** Adapted `refs/archive/issue-609` 4-stage Iris CPU pipeline on `cw-us-east-02a` (`--user eczech --priority batch`); Levanter `UrlDataSource`, Rigging `StoragePath`, PyArrow Zstd Parquet; `4 CPU / 16GB` for `export-official`, `prepare-exclusions`, and `plan`; `24` batch replicas (`2 CPU / 8GB`) for `index` and `export`; `8 CPU / 32GB` for `finalize-sampled` and verification; 1d TTL staging under `s3://marin-us-east-08a/tmp/ttl=1d/...`.
+- **Quirks & gotchas:** Streaming PyArrow row-group exclusion and bucketed SplitMix64 selection kept `prepare-exclusions` and `verify-disjointness` memory-bounded on 48.9M `sources.parquet` keys; every sampled stratum stayed within `0.23%` of target without triggering the `>1%` oversized-tail skip rule (`0` skipped); inherits `uv` overrides `marin-finelog==0.2.101.dev50424389447` and `httpx>=0.28.1,<1`.
+- **Verification:** `pytest` (12 tests), `ruff`, `mypy`; `verify-integrity` (`bp == len(text)`, Zstd, contiguous `source_id`), `verify-official-completeness` (`9/9` exact match), `verify-disjointness` (`0` overlap vs `48,895,795` training keys, `0` internal duplicates), and 54-record `verify-savanna` (`all_exact_match: true`); exact artifacts in `pipelines/issue-613/evidence/{official_manifest,sampled_manifest,disjointness_check,savanna_comparison}.json`.
+
 ## issue-611 · Bi-Mamba-2 MoE base model and H100 baseline
 
 - **Ref:** `refs/archive/issue-611` · **Commit:** [`5bae894f`](https://github.com/Open-Athena/marin-dna/tree/5bae894f049066232a4713198cad1c4e93262d19/pipelines/issue-611) · **PR:** `#612` · **Path:** `pipelines/issue-611/`
