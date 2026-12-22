@@ -46,14 +46,19 @@ STRATUM_COLORS: dict[str, str] = {
 def _configure_style() -> None:
     plt.rcParams.update(
         {
-            "font.family": "DejaVu Sans",
-            "font.size": 9,
-            "axes.titlesize": 10.5,
+            "font.family": "sans-serif",
+            "font.sans-serif": ["DejaVu Sans", "Arial", "Helvetica"],
+            "font.size": 10.5,
+            "axes.titlesize": 12,
             "axes.titleweight": "bold",
-            "axes.labelsize": 9.5,
+            "axes.titlepad": 8,
+            "axes.labelsize": 11,
+            "xtick.labelsize": 10,
+            "ytick.labelsize": 10,
+            "legend.fontsize": 9.5,
             "axes.spines.top": False,
             "axes.spines.right": False,
-            "svg.fonttype": "none",
+            "svg.fonttype": "path",
             "svg.hashsalt": "og2-decontam-issue-618",
         }
     )
@@ -69,7 +74,7 @@ def _save_deterministic_svg(fig: plt.Figure, out_path: Path) -> None:
 
 
 def render_fig1_overlap_landscape(summary: dict, out_path: Path) -> None:
-    """Panel A: 9x9 matrix (>=90% id, qcov >=50%). Panel B: exact covered-bp curve 70-99%."""
+    """Panel A (left): 9x9 matrix (>=90% id, qcov >=50%). Panel B (right): exact covered-bp curve."""
     sampled = summary["sampled_5b"]
     mat_dict = sampled["cross_stratum_matrix_qcov50"]["0.90"]
     n = len(STRATA)
@@ -79,16 +84,21 @@ def render_fig1_overlap_landscape(summary: dict, out_path: Path) -> None:
         for c_i, tr_s in enumerate(STRATA):
             mat[r_i, c_i] = float(row.get(tr_s, 0.0))
 
-    fig, (ax_a, ax_b) = plt.subplots(1, 2, figsize=(13.2, 5.6), gridspec_kw={"width_ratios": [1.08, 1.0]})
+    fig, (ax_a, ax_b) = plt.subplots(
+        1,
+        2,
+        figsize=(11.2, 6.8),
+        gridspec_kw={"width_ratios": [1.08, 1.0], "wspace": 0.34},
+    )
 
-    im = ax_a.imshow(mat, cmap="YlOrRd", vmin=0, vmax=max(50.0, float(mat.max())))
+    im = ax_a.imshow(mat, cmap="YlOrRd", vmin=0, vmax=max(50.0, float(mat.max())), aspect="auto")
     labels = [SHORT_LABELS[s] for s in STRATA]
     ax_a.set_xticks(range(n))
-    ax_a.set_xticklabels(labels, rotation=40, ha="right", fontsize=8)
+    ax_a.set_xticklabels(labels, rotation=38, ha="right", fontsize=9.6)
     ax_a.set_yticks(range(n))
-    ax_a.set_yticklabels(labels, fontsize=8)
-    ax_a.set_xlabel("Best-matching training source (100% of phase1-300b-v1)")
-    ax_a.set_ylabel("Validation source (sampled-5b-v1)")
+    ax_a.set_yticklabels(labels, fontsize=9.6)
+    ax_a.set_xlabel("Best-matching training source (300B)", labelpad=5)
+    ax_a.set_ylabel("Validation source (sampled-5b-v1)", labelpad=5)
     ax_a.set_title("A. Cross-source overlap (≥90% id, qcov ≥50%)")
 
     vmax = float(im.get_clim()[1])
@@ -97,120 +107,203 @@ def render_fig1_overlap_landscape(summary: dict, out_path: Path) -> None:
             v = mat[r_i, c_i]
             if v >= 0.5:
                 txt_color = "white" if v > 0.55 * vmax else "#1f1f1f"
-                ax_a.text(c_i, r_i, f"{v:.1f}", ha="center", va="center", fontsize=6.8, color=txt_color)
+                ax_a.text(
+                    c_i,
+                    r_i,
+                    f"{v:.1f}",
+                    ha="center",
+                    va="center",
+                    fontsize=8.6,
+                    fontweight="bold" if v >= 15.0 else "normal",
+                    color=txt_color,
+                )
 
-    cbar = fig.colorbar(im, ax=ax_a, fraction=0.042, pad=0.03)
-    cbar.set_label("% of 1 kb query tiles", fontsize=8.5)
+    cbar = fig.colorbar(im, ax=ax_a, fraction=0.044, pad=0.025)
+    cbar.set_label("% of 1 kb query tiles", fontsize=9.8)
+    cbar.ax.tick_params(labelsize=9.2)
 
     # Panel B: exact covered-bp fraction from 70% to 99% identity
     xs = np.array(CURVE_IDENTITY_PCTS, dtype=int)
+    handles = []
+    leg_labels = []
     for s in STRATA:
         curve = sampled["by_stratum"][s]["bp_covered_pct"]
         ys = np.array([float(curve[str(x)]) for x in xs], dtype=float)
-        ax_b.plot(xs, ys, label=STRATUM_DISPLAY_NAMES[s], color=STRATUM_COLORS[s], linewidth=1.7)
+        (line,) = ax_b.plot(xs, ys, label=SHORT_LABELS[s], color=STRATUM_COLORS[s], linewidth=2.0)
+        handles.append(line)
+        leg_labels.append(SHORT_LABELS[s])
 
     agg_curve = sampled["aggregate_bp_covered_pct"]
     agg_ys = np.array([float(agg_curve[str(x)]) for x in xs], dtype=float)
-    ax_b.plot(
+    (agg_line,) = ax_b.plot(
         xs,
         agg_ys,
-        label="Phase-1 weighted",
+        label="Phase-1 wt.",
         color="#111111",
-        linewidth=2.5,
+        linewidth=2.8,
         linestyle="--",
     )
-    ax_b.axvline(90, color="#333333", linestyle=":", linewidth=1.3)
-    ax_b.axvspan(70, 90, color="#e8f1fa", alpha=0.35, zorder=0)
-    ax_b.axvspan(90, 99, color="#fde8e8", alpha=0.35, zorder=0)
-    ax_b.text(80, 105.5, "homologous\n(tagged)", ha="center", va="top", fontsize=7.5, color="#2c5282")
-    ax_b.text(94.5, 105.5, "near-dup\n(90% rule)", ha="center", va="top", fontsize=7.5, color="#9b2c2c")
-    ax_b.set_xlim(70, 99)
-    ax_b.set_ylim(0, 108)
-    ax_b.set_xlabel("Alignment identity threshold (%)")
-    ax_b.set_ylabel("Validation bases covered by training (%)")
-    ax_b.set_title("B. Base-level training coverage (70–99% identity)")
-    ax_b.grid(axis="y", color="#e0e0e0", linewidth=0.6)
-    ax_b.legend(loc="center left", bbox_to_anchor=(1.02, 0.5), frameon=False, fontsize=7.8)
+    handles.append(agg_line)
+    leg_labels.append("Phase-1 weighted")
 
+    ax_b.axvline(90, color="#333333", linestyle=":", linewidth=1.5)
+    ax_b.axvspan(70, 90, color="#e8f1fa", alpha=0.38, zorder=0)
+    ax_b.axvspan(90, 99, color="#fde8e8", alpha=0.38, zorder=0)
+    ax_b.text(
+        80,
+        106.5,
+        "Homologous\n(tagged)",
+        ha="center",
+        va="top",
+        fontsize=9.4,
+        fontweight="bold",
+        color="#2c5282",
+    )
+    ax_b.text(
+        94.5,
+        106.5,
+        "Near-dup\n(90% rule)",
+        ha="center",
+        va="top",
+        fontsize=9.2,
+        fontweight="bold",
+        color="#9b2c2c",
+    )
+    ax_b.set_xlim(70, 99)
+    ax_b.set_xticks([70, 75, 80, 85, 90, 95, 99])
+    ax_b.set_ylim(0, 110)
+    ax_b.set_xlabel("Alignment identity threshold (%)", labelpad=5)
+    ax_b.set_ylabel("Validation bases covered (%)")
+    ax_b.set_title("B. Base-level coverage (70–99% id)")
+    ax_b.grid(axis="y", color="#e0e0e0", linewidth=0.7)
+
+    fig.legend(
+        handles=handles,
+        labels=leg_labels,
+        loc="lower center",
+        bbox_to_anchor=(0.54, 0.015),
+        ncol=5,
+        frameon=False,
+        fontsize=9.4,
+        columnspacing=1.1,
+        handlelength=1.9,
+    )
     fig.suptitle(
         "OpenGenome2 Phase 1 Overlap Landscape vs. 100% of 300B Training",
-        fontsize=12,
+        fontsize=13.8,
         fontweight="bold",
-        y=0.99,
+        y=0.975,
     )
-    fig.tight_layout(rect=(0, 0, 1, 0.95))
+    fig.subplots_adjust(left=0.138, right=0.985, top=0.895, bottom=0.255)
     _save_deterministic_svg(fig, out_path)
 
 
 def render_fig2_thresholds_and_yield(summary: dict, out_path: Path) -> None:
-    """Panel A: exact survival rate across Strict / Middle / Permissive. Panel B: clean yield."""
+    """Panel A (left): exact survival across rules. Panel B (right): clean yield & precision."""
     sampled = summary["sampled_5b"]
     by_s = sampled["by_stratum"]
     y = np.arange(len(STRATA))
 
-    fig, (ax_a, ax_b) = plt.subplots(1, 2, figsize=(13.0, 5.5), gridspec_kw={"width_ratios": [1.0, 1.15]})
+    fig, (ax_a, ax_b) = plt.subplots(
+        1,
+        2,
+        figsize=(11.2, 7.1),
+        sharey=True,
+        gridspec_kw={"width_ratios": [0.95, 1.15], "wspace": 0.07},
+    )
 
     strict_vals = [100.0 * by_s[s]["rules"]["strict"]["survival_rate"] for s in STRATA]
     middle_vals = [100.0 * by_s[s]["rules"]["middle"]["survival_rate"] for s in STRATA]
     perm_vals = [100.0 * by_s[s]["rules"]["permissive"]["survival_rate"] for s in STRATA]
 
-    h = 0.26
+    h = 0.27
     ax_a.barh(y - h, strict_vals, height=h, label="Strict (≥80% id, ≥10% bp)", color="#9ebcda")
-    ax_a.barh(y, middle_vals, height=h, label="Selected — Middle (≥90% id, ≥10% bp or ≥250 bp)", color="#2c7fb8")
+    ax_a.barh(
+        y,
+        middle_vals,
+        height=h,
+        label="Middle — selected (≥90% id, ≥10% / ≥250 bp)",
+        color="#2c7fb8",
+    )
     ax_a.barh(y + h, perm_vals, height=h, label="Permissive (≥95% id, ≥25% bp)", color="#7fcdbb")
     for idx, mv in enumerate(middle_vals):
-        ax_a.text(min(99.5, mv + 1.0), idx, f"{mv:.1f}%", va="center", ha="left", fontsize=7.5, color="#111111")
+        ax_a.text(
+            min(99.5, mv + 1.4),
+            idx,
+            f"{mv:.1f}%",
+            va="center",
+            ha="left",
+            fontsize=9.4,
+            fontweight="bold",
+            color="#111111",
+        )
 
     ax_a.set_yticks(y)
-    ax_a.set_yticklabels([STRATUM_DISPLAY_NAMES[s] for s in STRATA], fontsize=8.5)
+    ax_a.set_yticklabels([STRATUM_DISPLAY_NAMES[s] for s in STRATA], fontsize=10.4)
     ax_a.invert_yaxis()
-    ax_a.set_xlim(0, 108)
+    ax_a.set_xlim(0, 105)
     ax_a.set_xlabel("Candidate window survival rate (%)")
-    ax_a.set_title("A. Measured survival across candidate rules")
-    ax_a.grid(axis="x", color="#e0e0e0", linewidth=0.6)
-    ax_a.legend(loc="lower right", frameon=True, facecolor="white", edgecolor="#cccccc", fontsize=7.5)
+    ax_a.set_title("A. Survival across candidate rules")
+    ax_a.grid(axis="x", color="#e0e0e0", linewidth=0.7)
+    ax_a.legend(
+        loc="upper center",
+        bbox_to_anchor=(0.48, -0.14),
+        frameon=False,
+        fontsize=9.2,
+    )
 
     # Panel B: stacked novel vs homologous clean windows + tokens & paired SE
     novel_counts = np.array([by_s[s]["exported_novel_windows"] for s in STRATA], dtype=int)
     homol_counts = np.array([by_s[s]["exported_homologous_windows"] for s in STRATA], dtype=int)
     totals = novel_counts + homol_counts
-    max_tot = max(5500, int(totals.max()) + 1200)
 
-    ax_b.barh(y, novel_counts, color="#2b8cbe", label="Novel (<70% id)")
-    ax_b.barh(y, homol_counts, left=novel_counts, color="#fdae6b", label="Homologous (≥70% id)")
+    ax_b.barh(y, novel_counts, height=0.66, color="#2b8cbe", label="Novel (<70% id)")
+    ax_b.barh(
+        y,
+        homol_counts,
+        left=novel_counts,
+        height=0.66,
+        color="#fdae6b",
+        label="Homologous (70–90% id)",
+    )
     for idx, s in enumerate(STRATA):
         tok_m = by_s[s]["exported_bp"] / 1e6
         se = by_s[s]["est_paired_diff_se_nats"]
         se_txt = f"±{se:.4f}" if se is not None else "n/a"
         ax_b.text(
-            totals[idx] + max_tot * 0.015,
+            totals[idx] + 150,
             idx,
-            f"{totals[idx]:,}  ({tok_m:.1f}M bp, SE {se_txt})",
+            f"{totals[idx]:,} ({tok_m:.1f}M bp, SE {se_txt})",
             va="center",
             ha="left",
-            fontsize=7.3,
+            fontsize=9.2,
             color="#222222",
         )
 
-    ax_b.axvline(5000, color="#666666", linestyle=":", linewidth=1.1)
-    ax_b.set_yticks(y)
-    ax_b.set_yticklabels(["" for _ in STRATA])
-    ax_b.invert_yaxis()
-    ax_b.set_xlim(0, max_tot * 1.32)
-    ax_b.set_xlabel("Exported clean eval windows (capped at 5,000 per non-exhausted source)")
-    ax_b.set_title("B. Decontaminated validation yield & precision")
-    ax_b.grid(axis="x", color="#e0e0e0", linewidth=0.6)
-    ax_b.legend(loc="lower right", frameon=True, facecolor="white", edgecolor="#cccccc", fontsize=7.8)
+    ax_b.axvline(5000, color="#666666", linestyle=":", linewidth=1.3)
+    ax_b.set_xlim(0, 9100)
+    ax_b.set_xticks([0, 1000, 2000, 3000, 4000, 5000])
+    ax_b.set_xlabel("Clean eval windows (capped at 5,000)")
+    ax_b.set_title("B. Clean validation yield & precision")
+    ax_b.grid(axis="x", color="#e0e0e0", linewidth=0.7)
+    ax_b.tick_params(axis="y", length=0)
+    ax_b.legend(
+        loc="upper center",
+        bbox_to_anchor=(0.46, -0.14),
+        ncol=2,
+        frameon=False,
+        fontsize=9.4,
+    )
 
     tot_w = sampled["totals"]["exported_windows"]
     tot_bp_m = sampled["totals"]["exported_bp"] / 1e6
     fig.suptitle(
         f"Decontamination Thresholds & Clean Yield ({tot_w:,} windows, {tot_bp_m:.1f}M bp)",
-        fontsize=12,
+        fontsize=13.8,
         fontweight="bold",
-        y=0.99,
+        y=0.975,
     )
-    fig.tight_layout(rect=(0, 0, 1, 0.95))
+    fig.subplots_adjust(left=0.185, right=0.985, top=0.895, bottom=0.22)
     _save_deterministic_svg(fig, out_path)
 
 
@@ -218,9 +311,9 @@ def render_fig3_official_valid_overlap(summary: dict, out_path: Path) -> None:
     """Compare published official valid vs 5B sampled holdout at >=90% and >=70% id."""
     sampled = summary["sampled_5b"]
     official = summary["official_valid"]
-    labels = [STRATUM_DISPLAY_NAMES[s] for s in STRATA] + ["Phase-1 weighted"]
+    labels = [SHORT_LABELS[s] for s in STRATA] + ["Phase-1 wt."]
     x = np.arange(len(labels))
-    width = 0.36
+    width = 0.37
 
     off_90 = [official["by_stratum"][s]["bp_covered_pct"]["90"] for s in STRATA] + [
         official["aggregate_bp_covered_pct"]["90"]
@@ -235,36 +328,50 @@ def render_fig3_official_valid_overlap(summary: dict, out_path: Path) -> None:
         sampled["aggregate_bp_covered_pct"]["70"]
     ]
 
-    fig, (ax_a, ax_b) = plt.subplots(1, 2, figsize=(13.2, 5.2), sharey=False)
+    fig, (ax_a, ax_b) = plt.subplots(
+        1,
+        2,
+        figsize=(11.0, 5.8),
+        sharey=True,
+        gridspec_kw={"wspace": 0.08},
+    )
 
-    ax_a.bar(x - width / 2, off_90, width=width, color="#d95f02", label="Official valid (unmodified)")
-    ax_a.bar(x + width / 2, sam_90, width=width, color="#1b9e77", label="Sampled 5B holdout")
-    ax_a.axvline(len(STRATA) - 0.5, color="#888888", linestyle=":", linewidth=1.0)
+    h1 = ax_a.bar(x - width / 2, off_90, width=width, color="#d95f02")
+    h2 = ax_a.bar(x + width / 2, sam_90, width=width, color="#1b9e77")
+    ax_a.axvline(len(STRATA) - 0.5, color="#888888", linestyle=":", linewidth=1.2)
     ax_a.set_xticks(x)
-    ax_a.set_xticklabels(labels, rotation=35, ha="right", fontsize=8)
+    ax_a.set_xticklabels(labels, rotation=38, ha="right", fontsize=9.6)
     ax_a.set_ylabel("Validation bases covered (%)")
-    ax_a.set_title("A. Near-duplicate overlap (≥90% identity)")
+    ax_a.set_title("A. Near-duplicate overlap (≥90% id)")
     ax_a.set_ylim(0, 105)
-    ax_a.grid(axis="y", color="#e0e0e0", linewidth=0.6)
-    ax_a.legend(frameon=False, fontsize=8)
+    ax_a.grid(axis="y", color="#e0e0e0", linewidth=0.7)
 
-    ax_b.bar(x - width / 2, off_70, width=width, color="#d95f02", label="Official valid (unmodified)")
-    ax_b.bar(x + width / 2, sam_70, width=width, color="#1b9e77", label="Sampled 5B holdout")
-    ax_b.axvline(len(STRATA) - 0.5, color="#888888", linestyle=":", linewidth=1.0)
+    ax_b.bar(x - width / 2, off_70, width=width, color="#d95f02")
+    ax_b.bar(x + width / 2, sam_70, width=width, color="#1b9e77")
+    ax_b.axvline(len(STRATA) - 0.5, color="#888888", linestyle=":", linewidth=1.2)
     ax_b.set_xticks(x)
-    ax_b.set_xticklabels(labels, rotation=35, ha="right", fontsize=8)
-    ax_b.set_ylabel("Validation bases covered (%)")
-    ax_b.set_title("B. Total detectable overlap (≥70% identity)")
+    ax_b.set_xticklabels(labels, rotation=38, ha="right", fontsize=9.6)
+    ax_b.set_title("B. Total detectable overlap (≥70% id)")
     ax_b.set_ylim(0, 105)
-    ax_b.grid(axis="y", color="#e0e0e0", linewidth=0.6)
+    ax_b.grid(axis="y", color="#e0e0e0", linewidth=0.7)
+    ax_b.tick_params(axis="y", length=0)
 
+    fig.legend(
+        handles=[h1, h2],
+        labels=["Official valid (unmodified)", "Sampled 5B holdout"],
+        loc="upper center",
+        bbox_to_anchor=(0.52, 0.92),
+        ncol=2,
+        frameon=False,
+        fontsize=10.8,
+    )
     fig.suptitle(
         "Published OpenGenome2 Official Valid vs. 5B Holdout (100% of 300B Training)",
-        fontsize=12,
+        fontsize=13.5,
         fontweight="bold",
-        y=0.99,
+        y=0.975,
     )
-    fig.tight_layout(rect=(0, 0, 1, 0.95))
+    fig.subplots_adjust(left=0.075, right=0.985, top=0.795, bottom=0.24)
     _save_deterministic_svg(fig, out_path)
 
 
