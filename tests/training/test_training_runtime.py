@@ -1190,6 +1190,16 @@ def test_two_tier_checkpoint_config_rejects_contradictions(tmp_path: Path) -> No
             permanent_root="s3://bucket/run/ckpt",
         )
 
+    assert CheckpointConfig().save_final is False
+    assert CheckpointConfig(temporary_root=str(tmp_path / "tmp")).save_final is False
+    assert CheckpointConfig(permanent_root=str(tmp_path / "perm")).save_final is True
+    assert (
+        CheckpointConfig(
+            permanent_root=str(tmp_path / "perm"), save_final=False
+        ).save_final
+        is False
+    )
+
 
 def test_two_tier_checkpoint_pruning_coincidence_and_retention(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
@@ -1249,7 +1259,6 @@ def test_two_tier_checkpoint_pruning_coincidence_and_retention(
                 temporary_every=1,
                 temporary_keep=2,
                 permanent_every=4,
-                save_final=True,
             ),
             optimizer=HyperballOptimizerConfig(
                 kind=OptimizerKind.ADAMH, learning_rate=1e-2
@@ -1265,7 +1274,7 @@ def test_two_tier_checkpoint_pruning_coincidence_and_retention(
     assert res["final_step"] == 7
 
     # Steps 1, 2, 3, 5, 6 hit temporary (step 4 coincided with permanent_every=4;
-    # step 7 hit save_final=True). Keep=2 retains steps 5 and 6; prunes 1, 2, 3.
+    # step 7 hit default save_final=True). Keep=2 retains steps 5 and 6; prunes 1, 2, 3.
     temp_dirs = sorted(p.name for p in temp_root.iterdir() if p.is_dir())
     perm_dirs = sorted(p.name for p in perm_root.iterdir() if p.is_dir())
     assert temp_dirs == ["step_00000005", "step_00000006"]

@@ -113,7 +113,7 @@ def build_run_metadata(
             "temporary_keep": checkpoint.temporary_keep,
             "permanent_root": checkpoint.permanent_root,
             "permanent_every": checkpoint.permanent_every,
-            "save_final": checkpoint.save_final,
+            "save_final": bool(checkpoint.save_final),
         },
         "run": {
             "git_sha": git_sha,

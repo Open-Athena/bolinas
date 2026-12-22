@@ -57,7 +57,7 @@ class CheckpointConfig:
     temporary_every: int = 0
     temporary_keep: int = 3
     permanent_every: int = 0
-    save_final: bool = False
+    save_final: bool | None = None
 
     def __post_init__(self) -> None:
         if self.temporary_root is not None:
@@ -90,7 +90,9 @@ class CheckpointConfig:
             raise ValueError("temporary_every > 0 requires temporary_root")
         if self.permanent_every > 0 and self.permanent_root is None:
             raise ValueError("permanent_every > 0 requires permanent_root")
-        if self.save_final and self.permanent_root is None:
+        if self.save_final is None:
+            object.__setattr__(self, "save_final", self.permanent_root is not None)
+        elif self.save_final and self.permanent_root is None:
             raise ValueError("save_final=True requires permanent_root")
         if (
             self.temporary_root is not None
@@ -127,7 +129,9 @@ def plan_step_checkpoint_tier(
         and completed_step % cfg.permanent_every == 0
     )
     perm_final = (
-        cfg.permanent_root is not None and cfg.save_final and completed_step == end_step
+        cfg.permanent_root is not None
+        and bool(cfg.save_final)
+        and completed_step == end_step
     )
     perm_preempt_fallback = preempted and cfg.temporary_root is None
     if cfg.permanent_root is not None and (
