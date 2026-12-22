@@ -1,38 +1,22 @@
 # MarinDNA agent guidelines
 
-## Compound Engineering
+## Repository standards
 
-Use [Compound Engineering](https://github.com/EveryInc/compound-engineering-plugin#install) by default.
-If a needed skill is unavailable, tell the user before editing. Let them choose whether to get help setting it up for their agent host or continue without it for the session.
+- Read [CODING_STANDARDS.md](CODING_STANDARDS.md) for code and test standards and [REVIEW.md](REVIEW.md) for review rules.
+- Follow directory-scoped `AGENTS.md` files when working inside them (for example, [docs/research/AGENTS.md](docs/research/AGENTS.md)). Use domain skills in `.agents/skills/` when relevant.
+- Run the checks in [.pre-commit-config.yaml](.pre-commit-config.yaml) (its `mypy` hook checks the entire root `marin_dna` package) and targeted tests for touched behavior before finishing.
 
-| Task | CE skill |
-| --- | --- |
-| Draft or revise original prose | `ce-noslop` |
-| Plan a multi-file change or resolve a design decision | `ce-plan` |
-| Diagnose a failure with an unknown cause | `ce-debug` |
-| Implement an agreed change | `ce-work` within the requested delivery scope |
-| Review a code change | `ce-code-review` |
-| Create a local commit | `ce-commit` |
-| Draft or publish a PR | `ce-commit-push-pr` in the mode the user requested |
-| Hand off to another agent or session | `ce-handoff` |
+## Debugging, testing, and review
 
-Keep emoji out of agent-authored prose.
-
-When a prior decision, incident, or exact error could inform the work, search `.ce/solutions/` by `module`, `tags`, or `problem_type`. Link a relevant plan or learning from the issue or PR when it records why a decision was made. Keep routine progress logs out of the tracked tree.
-
-When verified work corrects a mistaken assumption about how the system behaves, offer once at completion to run `ce-compound`. Run it only with approval and let it decide whether and how to capture the lesson.
-
-## Development and review
-
-Following `ce-setup`’s recommended split, use [CODING_STANDARDS.md](CODING_STANDARDS.md) for the code and test rules `ce-work` follows and `ce-code-review` checks, and [REVIEW.md](REVIEW.md) for the evidence `ce-code-review` should cite in its findings.
-The [pre-commit configuration](.pre-commit-config.yaml) defines the lint, formatting, and type checks. Its `mypy` hook checks the entire root `marin_dna` package.
-
-Run `ce-code-review` before opening a substantive PR and resolve or explain its findings. Use targeted verification for small follow-up fixes. Repeat the review when the branch's design, scope, or risk changes materially, or when the user asks.
+- **Debug one falsifiable hypothesis at a time:** Establish the symptom and evidence first, state one falsifiable hypothesis and the smallest check that distinguishes it, run the check, and repeat until the cause is established. Never weaken checks, tests, or numerical tolerances to make failures pass.
+- **Write a failing regression test before fixing a bug** when a test can catch it. Keep routine progress logs out of the tracked tree; do not commit datasets, run outputs, or result dumps (publish to object storage or Hugging Face and commit a reference; small test fixtures are fine).
+- **Review before publishing:** Audit substantive diffs against [CODING_STANDARDS.md](CODING_STANDARDS.md) and [REVIEW.md](REVIEW.md), and resolve or explain findings. Repeat when design, scope, or risk changes materially.
 
 ## Publishing
 
-Write PR descriptions as squash-commit messages. Preserve what changed, why, and the evidence and caveats a future reader needs. Link extended history to an issue or source artifact.
-Review the exact text before publishing. Keep agent attribution and tool branding out of commits, issue bodies, and PR descriptions.
+- A PR description is the squash-merge commit message. Keep every fact a future reader needs to understand the behavior and rationale, including measured results and caveats, and link extended history to an issue or source artifact.
+- Review the exact text before publishing. Do not publish raw implementation notes, test narration, prompt-shaped headings, emoji, or claims that use emphasis in place of evidence.
+- Never credit yourself in commits, issues, or PR bodies: no `Co-Authored-By` trailer, no tool branding, no agent attribution.
 
 ## Operating boundaries
 
@@ -42,6 +26,6 @@ MarinDNA submits jobs to shared clusters such as Iris. **Never administer shared
 
 ### Actions requiring explicit user approval
 
-- Launching paid remote compute.
-- Reading or writing large amounts of data across cloud regions or over the public internet, including transfers initiated by a job.
+- Launching paid remote compute (unless authorized by an approved Spec).
+- Reading or writing large amounts of data across cloud regions or over the public internet, including transfers initiated by a job (unless authorized by an approved Spec).
 - Pushing directly to the default branch, merging a PR, or closing a PR.
