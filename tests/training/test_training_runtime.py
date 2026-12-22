@@ -1659,3 +1659,326 @@ def test_fsdp2_two_tier_rolling_pruning_and_resume(tmp_path: Path) -> None:
     assert sorted(p.name for p in perm_root.iterdir() if p.is_dir()) == [
         "step_00000004"
     ]
+
+
+@pytest.mark.parametrize("use_subprocess", [False, True])
+def test_prefetching_parquet_loader_is_bitwise_identical_and_tracks_consumed_only(
+    tmp_path: Path, use_subprocess: bool
+) -> None:
+    from marin_dna.training.data import (
+        DeterministicParquetSampler,
+        PrefetchingParquetLoader,
+        load_shard_manifest,
+    )
+
+    dataset_root = _write_synthetic_parquet_dataset(tmp_path / "ds")
+    shards, _strata = load_shard_manifest(
+        str(dataset_root), require_phase1_strata=False
+    )
+
+    ref = DeterministicParquetSampler(shards, seed=42, seq_len=64, steps_per_shard=1)
+    try:
+        with PrefetchingParquetLoader(
+            shards,
+            start_step=0,
+            end_step=8,
+            sample_indices=range(3),
+            seed=42,
+            seq_len=64,
+            steps_per_shard=1,
+            num_workers=2,
+            prefetch_steps=4,
+            use_subprocess=use_subprocess,
+        ) as loader:
+            for step in range(4):
+                b_ref = ref.sample_batch(step, range(3))
+                b_pre = loader.next_batch(step)
+                np.testing.assert_array_equal(b_ref.input_ids, b_pre.input_ids)
+                np.testing.assert_array_equal(b_ref.labels, b_pre.labels)
+                np.testing.assert_array_equal(b_ref.is_lowercase, b_pre.is_lowercase)
+                np.testing.assert_array_equal(
+                    b_ref.attention_mask, b_pre.attention_mask
+                )
+                np.testing.assert_array_equal(b_ref.is_rc, b_pre.is_rc)
+            assert loader.touched_shards == ref.touched_shards
+            assert loader.touched_strata == ref.touched_strata
+    finally:
+        ref.close()
+
+
+def test_grad_accum_matches_single_microbatch_loss_and_weights(tmp_path: Path) -> None:
+    pytest.importorskip("torch")
+    pytest.importorskip("transformers")
+
+    from marin_dna.models.bimamba_moe.spec import BiMamba2MoeSpec
+    from marin_dna.training.optimizers import HyperballOptimizerConfig, OptimizerKind
+    from marin_dna.training.trainer import TrainRunConfig, run_training
+
+    ds = _write_synthetic_parquet_dataset(tmp_path / "ds")
+    spec = BiMamba2MoeSpec(
+        vocab_size=64,
+        hidden_size=64,
+        num_hidden_layers=1,
+        num_heads=2,
+        head_dim=64,
+        expand=2,
+        d_state=16,
+        ngroups=1,
+        d_conv=4,
+        chunk_size=16,
+        num_experts=4,
+        num_experts_per_token=2,
+        moe_intermediate_size=64,
+        shared_expert_intermediate_size=64,
+    )
+    m_ga1 = tmp_path / "ga1.jsonl"
+    m_ga2 = tmp_path / "ga2.jsonl"
+    res1 = run_training(
+        TrainRunConfig(
+            model_spec=spec,
+            data_prefix=str(ds),
+            metrics_path=m_ga1,
+            optimizer=HyperballOptimizerConfig(
+                kind=OptimizerKind.ADAMH, learning_rate=1e-2
+            ),
+            seq_len=32,
+            global_batch_size=4,
+            grad_accum_steps=1,
+            total_steps=3,
+            bf16=False,
+            deterministic_debug=True,
+            validate_dataset_schema=False,
+            prefetch_workers=0,
+            prefetch_steps=0,
+        )
+    )
+    res2 = run_training(
+        TrainRunConfig(
+            model_spec=spec,
+            data_prefix=str(ds),
+            metrics_path=m_ga2,
+            optimizer=HyperballOptimizerConfig(
+                kind=OptimizerKind.ADAMH, learning_rate=1e-2
+            ),
+            seq_len=32,
+            global_batch_size=4,
+            grad_accum_steps=2,
+            total_steps=3,
+            bf16=False,
+            deterministic_debug=True,
+            validate_dataset_schema=False,
+            prefetch_workers=2,
+            prefetch_steps=3,
+        )
+    )
+    assert res1["final_step"] == res2["final_step"] == 3
+    rows1 = [json.loads(ln) for ln in m_ga1.read_text(encoding="utf-8").splitlines()]
+    rows2 = [json.loads(ln) for ln in m_ga2.read_text(encoding="utf-8").splitlines()]
+    for r1, r2 in zip(rows1, rows2, strict=True):
+        assert r1["train/loss"] == pytest.approx(r2["train/loss"], abs=1e-5)
+        assert r1["optim/grad_norm"] == pytest.approx(r2["optim/grad_norm"], abs=1e-4)
+        assert r1["moe/bias_std"] == pytest.approx(r2["moe/bias_std"], abs=1e-5)
+
+
+@pytest.mark.parametrize("use_subprocess", [False, True])
+def test_prefetching_parquet_loader_propagates_worker_exception_and_cancels_on_close(
+    tmp_path: Path, use_subprocess: bool
+) -> None:
+    from marin_dna.training.data import (
+        ParquetShardInfo,
+        PrefetchingParquetLoader,
+        load_shard_manifest,
+    )
+
+    bad_shard = ParquetShardInfo(
+        uri=str(tmp_path / "does_not_exist.parquet"),
+        stratum="synthetic",
+        actual_tokens=100,
+        size_bytes=100,
+        records=1,
+    )
+    with (
+        PrefetchingParquetLoader(
+            [bad_shard],
+            start_step=0,
+            end_step=4,
+            sample_indices=[0],
+            seed=42,
+            seq_len=32,
+            num_workers=2,
+            prefetch_steps=3,
+            use_subprocess=use_subprocess,
+        ) as bad_loader,
+        pytest.raises(FileNotFoundError),
+    ):
+        bad_loader.next_batch(0)
+
+    dataset_root = _write_synthetic_parquet_dataset(tmp_path / "ds")
+    shards, _ = load_shard_manifest(str(dataset_root), require_phase1_strata=False)
+    loader = PrefetchingParquetLoader(
+        shards,
+        start_step=0,
+        end_step=10,
+        sample_indices=[0],
+        seed=42,
+        seq_len=32,
+        num_workers=2,
+        prefetch_steps=4,
+        use_subprocess=use_subprocess,
+    )
+    _ = loader.next_batch(0)
+    loader.close()
+    with pytest.raises(RuntimeError, match="closed"):
+        loader.next_batch(1)
+
+
+def test_subprocess_prefetch_loader_bounds_unexpected_exit_and_buffered_close(
+    tmp_path: Path,
+) -> None:
+    import multiprocessing as mp
+    import time
+
+    from marin_dna.training.data import PrefetchingParquetLoader, load_shard_manifest
+
+    dataset_root = _write_synthetic_parquet_dataset(tmp_path / "ds")
+    shards, _ = load_shard_manifest(str(dataset_root), require_phase1_strata=False)
+
+    # 1. step >= end_step raises IndexError cleanly without hanging on IPC queue.
+    with PrefetchingParquetLoader(
+        shards,
+        start_step=0,
+        end_step=2,
+        sample_indices=[0],
+        seed=42,
+        seq_len=32,
+        num_workers=2,
+        prefetch_steps=2,
+        use_subprocess=True,
+    ) as loader:
+        _ = loader.next_batch(0)
+        _ = loader.next_batch(1)
+        with pytest.raises(IndexError, match="past end_step"):
+            loader.next_batch(2)
+
+    # 2. Subprocess constructor error forwards cleanly and repeated calls do not hang.
+    with PrefetchingParquetLoader(
+        [],
+        start_step=0,
+        end_step=4,
+        sample_indices=[0],
+        seed=42,
+        seq_len=32,
+        num_workers=2,
+        prefetch_steps=2,
+        use_subprocess=True,
+    ) as empty_loader:
+        with pytest.raises(ValueError, match="shards must be non-empty"):
+            empty_loader.next_batch(0)
+        with pytest.raises(ValueError, match="shards must be non-empty"):
+            empty_loader.next_batch(1)
+
+    # 3. Unexpected child process crash (SIGKILL) surfaces RuntimeError promptly.
+    before_pids = {p.pid for p in mp.active_children()}
+    crash_loader = PrefetchingParquetLoader(
+        shards,
+        start_step=0,
+        end_step=10,
+        sample_indices=[0],
+        seed=42,
+        seq_len=32,
+        num_workers=2,
+        prefetch_steps=2,
+        use_subprocess=True,
+    )
+    try:
+        _ = crash_loader.next_batch(0)
+        children = [p for p in mp.active_children() if p.pid not in before_pids]
+        assert len(children) == 1
+        children[0].kill()
+        children[0].join(timeout=2.0)
+        t0 = time.monotonic()
+        with pytest.raises(RuntimeError, match="exited unexpectedly"):
+            for step in range(1, 10):
+                crash_loader.next_batch(step)
+        assert time.monotonic() - t0 < 5.0
+    finally:
+        crash_loader.close()
+
+    # 4. Calling close() after partial consumption with full buffer exits promptly.
+    buf_loader = PrefetchingParquetLoader(
+        shards,
+        start_step=0,
+        end_step=20,
+        sample_indices=[0],
+        seed=42,
+        seq_len=32,
+        num_workers=2,
+        prefetch_steps=4,
+        use_subprocess=True,
+    )
+    _ = buf_loader.next_batch(0)
+    t_close = time.monotonic()
+    buf_loader.close()
+    assert time.monotonic() - t_close < 5.0
+
+
+@pytest.mark.parametrize("opt_kind", ["adamh", "muonh"])
+def test_triton_cuda_optimizer_matches_reference_adamh_and_muonh(
+    opt_kind: str,
+) -> None:
+    torch = pytest.importorskip("torch")
+    if not torch.cuda.is_available():
+        pytest.skip("CUDA required for Triton optimizer kernel parity test")
+
+    from marin_dna.training.optimizers import (
+        HyperballOptimizerConfig,
+        MarinHyperballOptimizer,
+        OptimizerKind,
+    )
+
+    device = torch.device("cuda")
+    torch.manual_seed(91)
+    m_tri = torch.nn.Module()
+    m_tri.embed_tokens = torch.nn.Parameter(torch.randn(32, 64, device=device))
+    m_tri.norm = torch.nn.Parameter(torch.ones(64, device=device))
+    m_tri.proj = torch.nn.Parameter(torch.randn(128, 64, device=device))
+    m_tri.experts = torch.nn.Parameter(torch.randn(8, 64, 128, device=device))
+    m_tri.lm_head = torch.nn.Parameter(torch.randn(64, 64, device=device))
+    m_tri.unused = torch.nn.Parameter(torch.full((16,), 1.5, device=device))
+
+    m_ref = torch.nn.Module()
+    for name, p_val in m_tri.named_parameters():
+        setattr(m_ref, name, torch.nn.Parameter(p_val.detach().clone()))
+
+    cfg_opt = HyperballOptimizerConfig(
+        kind=OptimizerKind(opt_kind), learning_rate=1e-2, adam_lr=5e-3
+    )
+    o_tri = MarinHyperballOptimizer(m_tri.named_parameters(), cfg_opt)
+    o_ref = MarinHyperballOptimizer(m_ref.named_parameters(), cfg_opt)
+    o_ref._can_use_triton_cuda = lambda: False  # type: ignore[method-assign]
+
+    for _ in range(3):
+        for name, p_t in m_tri.named_parameters():
+            if name == "unused":
+                p_t.grad = None
+                getattr(m_ref, name).grad = None
+                continue
+            g_val = torch.randn_like(p_t)
+            p_t.grad = g_val.clone()
+            getattr(m_ref, name).grad = g_val.clone()
+        o_tri.step()
+        o_ref.step()
+
+    tol = 1e-3 if opt_kind == "muonh" else 5e-5
+    for name, p_t in m_tri.named_parameters():
+        torch.testing.assert_close(p_t, getattr(m_ref, name), atol=tol, rtol=tol)
+    assert o_tri.last_step_norms.weight_norm == pytest.approx(
+        o_ref.last_step_norms.weight_norm, abs=1e-3
+    )
+    assert o_tri.last_step_norms.update_norm == pytest.approx(
+        o_ref.last_step_norms.update_norm, abs=1e-3
+    )
+
+    # Non-uniform per-parameter step counts (even when step tensor is on CUDA) must fall back cleanly.
+    o_tri.state[m_tri.proj]["step"] = torch.tensor(99.0, device=device)
+    assert o_tri._can_use_triton_cuda() is False

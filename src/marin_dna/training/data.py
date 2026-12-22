@@ -2,10 +2,15 @@
 
 import hashlib
 import json
-from collections import OrderedDict
+import multiprocessing as mp
+import queue as queue_mod
+import signal
+import threading
+from collections import OrderedDict, deque
+from concurrent.futures import Future, ThreadPoolExecutor
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any
+from typing import Any, Self
 
 import numpy as np
 import pyarrow as pa
@@ -501,7 +506,9 @@ class DeterministicParquetSampler:
         self.cdf = np.cumsum(weights) / float(np.sum(weights))
 
         self._pf_cache: OrderedDict[str, tuple[pq.ParquetFile, Any]] = OrderedDict()
-        self._rg_cache: OrderedDict[tuple[str, int], list[str]] = OrderedDict()
+        self._rg_cache: OrderedDict[
+            tuple[str, int], tuple[pa.Array, np.ndarray | None, memoryview | None, int]
+        ] = OrderedDict()
         self._validated_uris: set[str] = set()
         self.touched_shards: set[str] = set()
         self.touched_strata: set[str] = set()
@@ -526,7 +533,7 @@ class DeterministicParquetSampler:
             open_file = StoragePath(uri).open("rb")
             handle = open_file.__enter__()
             try:
-                pf = pq.ParquetFile(handle)
+                pf = pq.ParquetFile(handle, pre_buffer=True)
             except Exception:
                 open_file.__exit__(None, None, None)
                 raise
@@ -541,25 +548,72 @@ class DeterministicParquetSampler:
                 open_file.__exit__(None, None, None)
             raise
         self._pf_cache[uri] = (pf, open_file)
-        if len(self._pf_cache) > 4:
+        if len(self._pf_cache) > 32:
             _, (_evicted_pf, evicted_open_file) = self._pf_cache.popitem(last=False)
             if evicted_open_file is not None:
                 evicted_open_file.__exit__(None, None, None)
         return pf
 
-    def _read_row_group_texts(self, uri: str, rg_idx: int) -> list[str]:
+    def _read_row_group_array(
+        self, uri: str, rg_idx: int
+    ) -> tuple[pa.Array, np.ndarray | None, memoryview | None, int]:
         key = (uri, rg_idx)
         cached = self._rg_cache.get(key)
         if cached is not None:
             self._rg_cache.move_to_end(key)
             return cached
         pf = self._open_parquet(uri)
-        table = pf.read_row_group(rg_idx, columns=["text"])
-        texts = table.column("text").to_pylist()
-        self._rg_cache[key] = texts
+        # use_threads=False avoids PyArrow spawning internal threads per prefetch worker.
+        table = pf.read_row_group(rg_idx, columns=["text"], use_threads=False)
+        arr = table.column("text").combine_chunks()
+        offsets: np.ndarray | None = None
+        values_mv: memoryview | None = None
+        if arr.null_count == 0 and (
+            pa.types.is_string(arr.type) or pa.types.is_large_string(arr.type)
+        ):
+            bufs = arr.buffers()
+            if len(bufs) >= 3 and bufs[1] is not None and bufs[2] is not None:
+                off_dtype = np.int64 if pa.types.is_large_string(arr.type) else np.int32
+                offsets = np.frombuffer(bufs[1], dtype=off_dtype)
+                values_mv = memoryview(bufs[2])
+        entry = (arr, offsets, values_mv, int(arr.offset))
+        self._rg_cache[key] = entry
         if len(self._rg_cache) > 2:
             self._rg_cache.popitem(last=False)
-        return texts
+        return entry
+
+    def _slice_row_text(
+        self,
+        entry: tuple[pa.Array, np.ndarray | None, memoryview | None, int],
+        row_idx: int,
+        *,
+        start: int,
+        length: int,
+    ) -> str:
+        arr, offsets, values_mv, arr_offset = entry
+        if offsets is not None and values_mv is not None:
+            b_start = int(offsets[row_idx + arr_offset])
+            b_end = int(offsets[row_idx + arr_offset + 1])
+            s0 = b_start + start
+            s1 = min(b_end, s0 + length)
+            try:
+                return bytes(values_mv[s0:s1]).decode("ascii")
+            except UnicodeDecodeError:
+                pass
+        full = str(arr[row_idx].as_py())
+        return full[start : start + length]
+
+    def _row_byte_len(
+        self,
+        entry: tuple[pa.Array, np.ndarray | None, memoryview | None, int],
+        row_idx: int,
+    ) -> int:
+        arr, offsets, values_mv, arr_offset = entry
+        if offsets is not None and values_mv is not None:
+            return int(offsets[row_idx + arr_offset + 1]) - int(
+                offsets[row_idx + arr_offset]
+            )
+        return len(str(arr[row_idx].as_py()))
 
     def _shard_for_step(self, global_step: int) -> ParquetShardInfo:
         block_id = global_step // self.steps_per_shard
@@ -582,8 +636,8 @@ class DeterministicParquetSampler:
 
         s64 = sample_seed_64(self.seed, global_step, sample_idx)
         rg_idx = int(splitmix64(s64 ^ 0x13198A2E03707344) % num_rgs)
-        texts = self._read_row_group_texts(shard.uri, rg_idx)
-        num_rows = len(texts)
+        rg_entry = self._read_row_group_array(shard.uri, rg_idx)
+        num_rows = len(rg_entry[0])
         if num_rows == 0:
             return (
                 np.full(self.seq_len, PAD_TOKEN_ID, dtype=np.int64),
@@ -591,11 +645,14 @@ class DeterministicParquetSampler:
             )
 
         row_idx = int(splitmix64(s64 ^ 0xA4093822299F31D0) % num_rows)
-        first_text = texts[row_idx]
-        if len(first_text) >= self.seq_len:
-            max_offset = len(first_text) - self.seq_len
+        first_len = self._row_byte_len(rg_entry, row_idx)
+        if first_len >= self.seq_len:
+            max_offset = first_len - self.seq_len
             offset = int(splitmix64(s64 ^ 0x082EFA98EC4E6C89) % (max_offset + 1))
-            encoded = encode_dna(first_text[offset : offset + self.seq_len])
+            window = self._slice_row_text(
+                rg_entry, row_idx, start=offset, length=self.seq_len
+            )
+            encoded = encode_dna(window)
             return encoded.input_ids, encoded.is_lowercase
 
         ids_parts: list[np.ndarray] = []
@@ -603,9 +660,9 @@ class DeterministicParquetSampler:
         remaining = self.seq_len
         cur = row_idx
         while remaining > 0:
-            rec_text = texts[cur % num_rows]
-            if len(rec_text) > remaining:
-                rec_text = rec_text[:remaining]
+            rec_text = self._slice_row_text(
+                rg_entry, cur % num_rows, start=0, length=remaining
+            )
             enc = encode_dna(rec_text)
             if len(enc.input_ids) > 0:
                 ids_parts.append(enc.input_ids)
@@ -667,3 +724,366 @@ class DeterministicParquetSampler:
             attention_mask=out_attn,
             is_rc=out_rc,
         )
+
+
+def _pack_batch_for_ipc(batch: MlmMaskedBatch) -> tuple[Any, ...]:
+    """Pack MlmMaskedBatch into compact arrays (int8 when lossless) for fast IPC."""
+    in_min = int(batch.input_ids.min()) if batch.input_ids.size else 0
+    in_max = int(batch.input_ids.max()) if batch.input_ids.size else 0
+    lb_min = int(batch.labels.min()) if batch.labels.size else 0
+    lb_max = int(batch.labels.max()) if batch.labels.size else 0
+    compact = -128 <= in_min <= in_max <= 127 and -128 <= lb_min <= lb_max <= 127
+    if compact:
+        return (
+            True,
+            batch.input_ids.astype(np.int8, copy=False),
+            batch.labels.astype(np.int8, copy=False),
+            batch.is_lowercase,
+            batch.attention_mask,
+            batch.is_rc,
+        )
+    return (
+        False,
+        batch.input_ids,
+        batch.labels,
+        batch.is_lowercase,
+        batch.attention_mask,
+        batch.is_rc,
+    )
+
+
+def _unpack_batch_from_ipc(packed: tuple[Any, ...]) -> MlmMaskedBatch:
+    compact, ids, labels, is_lower, attn, is_rc = packed
+    if compact:
+        return MlmMaskedBatch(
+            input_ids=ids.astype(np.int64),
+            labels=labels.astype(np.int64),
+            is_lowercase=is_lower,
+            attention_mask=attn,
+            is_rc=is_rc,
+        )
+    return MlmMaskedBatch(
+        input_ids=ids,
+        labels=labels,
+        is_lowercase=is_lower,
+        attention_mask=attn,
+        is_rc=is_rc,
+    )
+
+
+def _prefetch_subprocess_main(
+    shards: tuple[ParquetShardInfo, ...],
+    start_step: int,
+    end_step: int,
+    sample_indices: list[int],
+    seed: int,
+    seq_len: int,
+    steps_per_shard: int,
+    mask_prob: float,
+    rc_prob: float,
+    validate_schema: bool,
+    num_workers: int,
+    prefetch_steps: int,
+    out_queue: Any,
+    stop_event: Any,
+) -> None:
+    """Dedicated spawn child process running threaded S3/Parquet prefetch outside main GIL."""
+    signal.signal(signal.SIGTERM, signal.SIG_IGN)
+    signal.signal(signal.SIGINT, signal.SIG_IGN)
+    inner: PrefetchingParquetLoader | None = None
+    cur_step = start_step
+    try:
+        inner = PrefetchingParquetLoader(
+            shards,
+            start_step=start_step,
+            end_step=end_step,
+            sample_indices=sample_indices,
+            seed=seed,
+            seq_len=seq_len,
+            steps_per_shard=steps_per_shard,
+            mask_prob=mask_prob,
+            rc_prob=rc_prob,
+            validate_schema=validate_schema,
+            num_workers=num_workers,
+            prefetch_steps=prefetch_steps,
+            use_subprocess=False,
+        )
+        for step in range(start_step, end_step):
+            cur_step = step
+            if stop_event.is_set():
+                break
+            batch, shard_uri, shard_stratum = inner._next_batch_with_meta(step)
+            msg: tuple[Any, ...] = (
+                "ok",
+                step,
+                _pack_batch_for_ipc(batch),
+                shard_uri,
+                shard_stratum,
+            )
+            while not stop_event.is_set():
+                try:
+                    out_queue.put(msg, timeout=0.2)
+                    break
+                except queue_mod.Full:
+                    continue
+    except Exception as exc:  # noqa: BLE001 - forward worker exceptions across IPC queue
+        err_msg: tuple[Any, ...] = ("err", cur_step, type(exc).__name__, str(exc))
+        while not stop_event.is_set():
+            try:
+                out_queue.put(err_msg, timeout=0.2)
+                break
+            except queue_mod.Full:
+                continue
+    finally:
+        if inner is not None:
+            inner.close(wait=False)
+        if stop_event.is_set():
+            out_queue.cancel_join_thread()
+
+
+class PrefetchingParquetLoader:
+    """Bounded multi-threaded (optionally out-of-process) deterministic prefetch loader.
+
+    When ``use_subprocess=True``, S3/Parquet I/O and CPU tokenization run inside a
+    dedicated spawned child process so background threads never contend on the training
+    process's Python GIL. Batches remain bitwise-identical to ``DeterministicParquetSampler``,
+    and ``touched_shards`` / ``touched_strata`` are recorded strictly for consumed steps.
+    """
+
+    def __init__(
+        self,
+        shards: list[ParquetShardInfo] | tuple[ParquetShardInfo, ...],
+        *,
+        start_step: int,
+        end_step: int,
+        sample_indices: list[int] | range,
+        seed: int = 42,
+        seq_len: int = 8192,
+        steps_per_shard: int = 1,
+        mask_prob: float = 0.15,
+        rc_prob: float = 0.50,
+        validate_schema: bool = True,
+        num_workers: int = 4,
+        prefetch_steps: int = 8,
+        use_subprocess: bool = False,
+    ) -> None:
+        self._shards = tuple(shards)
+        self._start_step = start_step
+        self._end_step = end_step
+        self._sample_indices = list(sample_indices)
+        self._seed = seed
+        self._seq_len = seq_len
+        self._steps_per_shard = max(1, steps_per_shard)
+        self._mask_prob = mask_prob
+        self._rc_prob = rc_prob
+        self._validate_schema = validate_schema
+        self._num_workers = max(0, int(num_workers))
+        self._prefetch_steps = max(0, int(prefetch_steps))
+        self._use_subprocess = bool(use_subprocess)
+
+        self.touched_shards: set[str] = set()
+        self.touched_strata: set[str] = set()
+
+        self._tls = threading.local()
+        self._samplers_lock = threading.Lock()
+        self._samplers: list[DeterministicParquetSampler] = []
+        self._sync_sampler: DeterministicParquetSampler | None = None
+        self._executor: ThreadPoolExecutor | None = None
+        self._queue: deque[tuple[int, Future[tuple[MlmMaskedBatch, str, str]]]] = (
+            deque()
+        )
+        self._next_submit_step = start_step
+        self._proc: Any = None
+        self._ipc_queue: Any = None
+        self._stop_event: Any = None
+        self._terminal_error: tuple[int, str, str] | None = None
+        self._closed = False
+
+        if self._num_workers > 0 and self._prefetch_steps > 0 and start_step < end_step:
+            if self._use_subprocess:
+                ctx = mp.get_context("spawn")
+                self._ipc_queue = ctx.Queue(maxsize=self._prefetch_steps)
+                self._stop_event = ctx.Event()
+                self._proc = ctx.Process(
+                    target=_prefetch_subprocess_main,
+                    args=(
+                        self._shards,
+                        self._start_step,
+                        self._end_step,
+                        self._sample_indices,
+                        self._seed,
+                        self._seq_len,
+                        self._steps_per_shard,
+                        self._mask_prob,
+                        self._rc_prob,
+                        self._validate_schema,
+                        self._num_workers,
+                        self._prefetch_steps,
+                        self._ipc_queue,
+                        self._stop_event,
+                    ),
+                    daemon=True,
+                )
+                self._proc.start()
+            else:
+                self._executor = ThreadPoolExecutor(
+                    max_workers=self._num_workers,
+                    thread_name_prefix="parquet-prefetch",
+                )
+                self._fill_queue()
+        else:
+            self._sync_sampler = self._make_sampler()
+
+    def _make_sampler(self) -> DeterministicParquetSampler:
+        sampler = DeterministicParquetSampler(
+            self._shards,
+            seed=self._seed,
+            seq_len=self._seq_len,
+            steps_per_shard=self._steps_per_shard,
+            mask_prob=self._mask_prob,
+            rc_prob=self._rc_prob,
+            validate_schema=self._validate_schema,
+        )
+        with self._samplers_lock:
+            self._samplers.append(sampler)
+        return sampler
+
+    def _thread_sampler(self) -> DeterministicParquetSampler:
+        sampler: DeterministicParquetSampler | None = getattr(
+            self._tls, "sampler", None
+        )
+        if sampler is None:
+            sampler = self._make_sampler()
+            self._tls.sampler = sampler
+        return sampler
+
+    def _load_step(self, step: int) -> tuple[MlmMaskedBatch, str, str]:
+        sampler = self._thread_sampler()
+        shard = sampler._shard_for_step(step)
+        batch = sampler.sample_batch(step, self._sample_indices)
+        return batch, shard.uri, shard.stratum
+
+    def _fill_queue(self) -> None:
+        if self._executor is None or self._closed:
+            return
+        while (
+            len(self._queue) < self._prefetch_steps
+            and self._next_submit_step < self._end_step
+        ):
+            step = self._next_submit_step
+            self._next_submit_step += 1
+            fut = self._executor.submit(self._load_step, step)
+            self._queue.append((step, fut))
+
+    @staticmethod
+    def _raise_worker_error(err_step: int, exc_name: str, exc_msg: str) -> None:
+        if exc_name == "FileNotFoundError":
+            raise FileNotFoundError(exc_msg)
+        if exc_name == "ValueError":
+            raise ValueError(exc_msg)
+        raise RuntimeError(
+            f"Prefetch subprocess failed at step {err_step} ({exc_name}): {exc_msg}"
+        )
+
+    def _next_batch_with_meta(self, step: int) -> tuple[MlmMaskedBatch, str, str]:
+        if self._closed:
+            raise RuntimeError("PrefetchingParquetLoader is closed")
+        if self._proc is not None:
+            if step >= self._end_step:
+                raise IndexError(f"Step {step} is past end_step {self._end_step}")
+            if self._terminal_error is not None:
+                self._raise_worker_error(*self._terminal_error)
+            assert self._ipc_queue is not None
+            while True:
+                try:
+                    msg = self._ipc_queue.get(timeout=0.5)
+                    break
+                except queue_mod.Empty:
+                    if self._proc is None or not self._proc.is_alive():
+                        try:
+                            msg = self._ipc_queue.get_nowait()
+                            break
+                        except queue_mod.Empty:
+                            exitcode = (
+                                self._proc.exitcode if self._proc is not None else None
+                            )
+                            raise RuntimeError(
+                                f"Prefetch subprocess exited unexpectedly with exitcode={exitcode}"
+                            ) from None
+            status = msg[0]
+            if status == "err":
+                _status, err_step, exc_name, exc_msg = msg
+                self._terminal_error = (err_step, exc_name, exc_msg)
+                self._raise_worker_error(err_step, exc_name, exc_msg)
+            _status, queued_step, packed_batch, shard_uri, shard_stratum = msg
+            if queued_step != step:
+                raise ValueError(f"Expected step {queued_step}, got {step}")
+            return _unpack_batch_from_ipc(packed_batch), shard_uri, shard_stratum
+
+        if self._executor is None:
+            assert self._sync_sampler is not None
+            shard = self._sync_sampler._shard_for_step(step)
+            batch = self._sync_sampler.sample_batch(step, self._sample_indices)
+            return batch, shard.uri, shard.stratum
+
+        if not self._queue:
+            raise IndexError(
+                f"Requested step {step} beyond configured end_step {self._end_step}"
+            )
+        queued_step, fut = self._queue.popleft()
+        if queued_step != step:
+            raise ValueError(f"Expected step {queued_step}, got {step}")
+        # Refill before waiting so background workers stay saturated.
+        self._fill_queue()
+        return fut.result()
+
+    def next_batch(self, step: int) -> MlmMaskedBatch:
+        """Return the deterministic batch for ``step`` and top up the prefetch queue."""
+        batch, shard_uri, shard_stratum = self._next_batch_with_meta(step)
+        self.touched_shards.add(shard_uri)
+        self.touched_strata.add(shard_stratum)
+        return batch
+
+    def close(self, *, wait: bool = True) -> None:
+        """Cancel pending prefetches, join workers, and close all open shard handles."""
+        if self._closed:
+            return
+        self._closed = True
+        if self._stop_event is not None:
+            self._stop_event.set()
+        if self._ipc_queue is not None:
+            while True:
+                try:
+                    self._ipc_queue.get_nowait()
+                except (queue_mod.Empty, OSError, ValueError):
+                    break
+        if self._proc is not None:
+            self._proc.join(timeout=3.0)
+            if self._proc.is_alive():
+                self._proc.kill()
+                self._proc.join(timeout=2.0)
+            self._proc = None
+        if self._ipc_queue is not None:
+            self._ipc_queue.close()
+            self._ipc_queue.cancel_join_thread()
+            self._ipc_queue = None
+        self._stop_event = None
+        while self._queue:
+            _, fut = self._queue.popleft()
+            fut.cancel()
+        had_executor = self._executor is not None
+        if self._executor is not None:
+            self._executor.shutdown(wait=wait, cancel_futures=True)
+            self._executor = None
+        if wait or not had_executor:
+            with self._samplers_lock:
+                for sampler in self._samplers:
+                    sampler.close()
+                self._samplers.clear()
+        self._sync_sampler = None
+
+    def __enter__(self) -> Self:
+        return self
+
+    def __exit__(self, _exc_type: object, _exc: object, _tb: object) -> None:
+        self.close()
