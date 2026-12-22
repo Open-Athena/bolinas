@@ -23,6 +23,11 @@ def compute_step_metrics(
     flops_per_token: FlopBreakdown,
     lr: float,
     grad_norm: float,
+    weight_norm: float = 0.0,
+    update_norm: float = 0.0,
+    update_weight_ratio: float = 0.0,
+    unconstrained_weight_norm: float = 0.0,
+    unconstrained_update_weight_ratio: float = 0.0,
     moe_max_load_ratio_mean: float,
     moe_max_load_ratio_worst: float,
     moe_dead_experts: int,
@@ -48,6 +53,13 @@ def compute_step_metrics(
         "throughput/total_flops": total_flops,
         "optim/lr": float(lr),
         "optim/grad_norm": float(grad_norm),
+        "optim/weight_norm": float(weight_norm),
+        "optim/update_norm": float(update_norm),
+        "optim/update_weight_ratio": float(update_weight_ratio),
+        "optim/unconstrained_weight_norm": float(unconstrained_weight_norm),
+        "optim/unconstrained_update_weight_ratio": float(
+            unconstrained_update_weight_ratio
+        ),
         "moe/max_load_ratio": float(moe_max_load_ratio_mean),
         "moe/max_load_ratio_worst_layer": float(moe_max_load_ratio_worst),
         "moe/dead_experts": int(moe_dead_experts),
@@ -72,20 +84,30 @@ def build_run_metadata(
 ) -> dict[str, Any]:
     """Build exact wandb.config / run manifest metadata required by Spec §4."""
     return {
-        "ModelConfig": asdict(model_spec),
-        "active_params": flop_breakdown.census.active_params,
-        "total_params": flop_breakdown.census.total_params,
-        "dense_equiv_params": flop_breakdown.census.dense_equiv_params,
-        "flops_per_token": flop_breakdown.train_flops_per_token,
-        "fwd_flops_per_token": flop_breakdown.fwd_flops_per_token,
-        "ssd_fraction": flop_breakdown.ssd_fraction,
-        "parallel_config": {"dp": dp, "cp": cp, "ep": ep},
-        "optimizer": optimizer_name,
-        "seq_len": seq_len,
-        "global_batch_tokens": global_batch_tokens,
-        "git_sha": git_sha,
-        "gpu_type": gpu_type,
-        "world_size": world_size,
+        "model": {
+            **asdict(model_spec),
+            "active_params": flop_breakdown.census.active_params,
+            "total_params": flop_breakdown.census.total_params,
+            "dense_equiv_params": flop_breakdown.census.dense_equiv_params,
+            "flops_per_token": flop_breakdown.train_flops_per_token,
+            "fwd_flops_per_token": flop_breakdown.fwd_flops_per_token,
+            "ssd_fraction": flop_breakdown.ssd_fraction,
+        },
+        "parallel": {
+            "dp": dp,
+            "cp": cp,
+            "ep": ep,
+            "world_size": world_size,
+        },
+        "train": {
+            "optimizer": optimizer_name,
+            "seq_len": seq_len,
+            "global_batch_tokens": global_batch_tokens,
+        },
+        "run": {
+            "git_sha": git_sha,
+            "gpu_type": gpu_type,
+        },
     }
 
 
@@ -126,8 +148,6 @@ class MetricsTracker:
             if wandb_api_key:
                 init_kwargs["settings"] = wandb.Settings(api_key=wandb_api_key)
             self._wandb_run = wandb.init(**init_kwargs)
-            for k, v in metadata.items():
-                self._wandb_run.summary[k] = v
             self.wandb_url = getattr(self._wandb_run, "url", None)
             run_id = getattr(self._wandb_run, "id", None)
             if run_id:

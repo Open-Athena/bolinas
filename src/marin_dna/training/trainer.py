@@ -365,7 +365,12 @@ def run_training(cfg: TrainRunConfig) -> dict[str, Any]:
             activation_checkpointing=cfg.backend.activation_checkpointing,
         )
 
-        optimizer = MarinHyperballOptimizer(model.named_parameters(), cfg.optimizer)
+        optimizer = MarinHyperballOptimizer(
+            model.named_parameters(),
+            cfg.optimizer,
+            cp_size=cfg.parallel.cp,
+            ep_size=cfg.parallel.ep,
+        )
         stateful = TrainingStateful(
             model,
             optimizer,
@@ -579,6 +584,13 @@ def run_training(cfg: TrainRunConfig) -> dict[str, Any]:
                 flops_per_token=flops,
                 lr=cfg.optimizer.learning_rate * lr_mult,
                 grad_norm=grad_norm,
+                weight_norm=optimizer.last_step_norms.weight_norm,
+                update_norm=optimizer.last_step_norms.update_norm,
+                update_weight_ratio=optimizer.last_step_norms.update_weight_ratio,
+                unconstrained_weight_norm=optimizer.last_step_norms.unconstrained_weight_norm,
+                unconstrained_update_weight_ratio=(
+                    optimizer.last_step_norms.unconstrained_update_weight_ratio
+                ),
                 moe_max_load_ratio_mean=float(load_mean.item()),
                 moe_max_load_ratio_worst=float(load_worst.item()),
                 moe_dead_experts=int(dead_experts.item()),

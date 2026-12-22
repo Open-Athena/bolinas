@@ -47,6 +47,28 @@ class HyperballOptimizerConfig:
     max_grad_norm: float | None = 1.0
 
 
+@dataclass(frozen=True)
+class StepNormStats:
+    """Global and unconstrained post-step weight/update L2 norm telemetry."""
+
+    weight_norm: float
+    update_norm: float
+    update_weight_ratio: float
+    unconstrained_weight_norm: float
+    unconstrained_update_norm: float
+    unconstrained_update_weight_ratio: float
+
+
+_ZERO_STEP_NORMS = StepNormStats(
+    weight_norm=0.0,
+    update_norm=0.0,
+    update_weight_ratio=0.0,
+    unconstrained_weight_norm=0.0,
+    unconstrained_update_norm=0.0,
+    unconstrained_update_weight_ratio=0.0,
+)
+
+
 def zeropower_via_newtonschulz5(
     x: torch.Tensor,
     *,
@@ -222,17 +244,22 @@ class MarinHyperballOptimizer(Optimizer):
         self,
         named_parameters: Iterable[tuple[str, torch.Tensor]],
         config: HyperballOptimizerConfig,
+        *,
+        cp_size: int = 1,
+        ep_size: int = 1,
     ) -> None:
         groups_by_role: dict[str, list[torch.Tensor]] = {
             "adam": [],
             "adamh": [],
             "muonh": [],
         }
+        self._param_names: dict[int, str] = {}
         for name, param in named_parameters:
             if not param.requires_grad:
                 continue
             role = classify_parameter_role(name, param, config.kind)
             groups_by_role[role].append(param)
+            self._param_names[id(param)] = name
 
         param_groups = []
         for role, plist in groups_by_role.items():
@@ -258,6 +285,9 @@ class MarinHyperballOptimizer(Optimizer):
             "adamh": config.learning_rate,
             "muonh": config.learning_rate,
         }
+        self._cp_size = max(1, int(cp_size))
+        self._ep_size = max(1, int(ep_size))
+        self.last_step_norms: StepNormStats = _ZERO_STEP_NORMS
 
     def initialize_state(self) -> None:
         """Eagerly allocate zero optimizer moments matching DTensor placements for DCP."""
@@ -289,6 +319,12 @@ class MarinHyperballOptimizer(Optimizer):
 
         self.initialize_state()
 
+        total_w_sq: torch.Tensor | None = None
+        total_u_sq: torch.Tensor | None = None
+        uncon_w_sq: torch.Tensor | None = None
+        uncon_u_sq: torch.Tensor | None = None
+        world_size = dist.get_world_size() if dist.is_initialized() else 1
+
         for group in self.param_groups:
             role = str(group["role"])
             lr = float(group["lr"])
@@ -301,6 +337,25 @@ class MarinHyperballOptimizer(Optimizer):
             muon_eps = float(group["muon_epsilon"])
 
             for p in group["params"]:
+                p_local = p.to_local() if hasattr(p, "to_local") else p
+                name = self._param_names.get(id(p), "")
+                if self._ep_size > 1 and ".moe.experts." in name:
+                    shard_weight = 1.0 / float(self._cp_size)
+                elif not hasattr(p, "device_mesh") and world_size > 1:
+                    shard_weight = 1.0 / float(world_size)
+                else:
+                    shard_weight = 1.0
+
+                p_prev = p_local.float().clone() if p.grad is not None else None
+                w_sq = (
+                    p_prev.square().sum()
+                    if p_prev is not None
+                    else p_local.float().square().sum()
+                ) * shard_weight
+                total_w_sq = w_sq if total_w_sq is None else (total_w_sq + w_sq)
+                if role == "adam":
+                    uncon_w_sq = w_sq if uncon_w_sq is None else (uncon_w_sq + w_sq)
+
                 if p.grad is None:
                     continue
                 g = p.grad
@@ -309,7 +364,6 @@ class MarinHyperballOptimizer(Optimizer):
                 t = int(state["step"].item())
 
                 if role in ("adam", "adamh"):
-                    p_local = p.to_local() if hasattr(p, "to_local") else p
                     g_local = g.to_local() if hasattr(g, "to_local") else g
                     m_state = state["exp_avg"]
                     v_state = state["exp_avg_sq"]
@@ -360,6 +414,41 @@ class MarinHyperballOptimizer(Optimizer):
                             nesterov_local, steps=ns_steps, eps=muon_eps
                         )
                     norm_preserving_update_inplace(p, ortho, lr)
+
+                assert p_prev is not None
+                u_sq = (p_local.float() - p_prev).square().sum() * shard_weight
+                total_u_sq = u_sq if total_u_sq is None else (total_u_sq + u_sq)
+                if role == "adam":
+                    uncon_u_sq = u_sq if uncon_u_sq is None else (uncon_u_sq + u_sq)
+
+        if total_w_sq is None:
+            self.last_step_norms = _ZERO_STEP_NORMS
+        else:
+            zero = torch.zeros((), dtype=torch.float32, device=total_w_sq.device)
+            norm_vec = torch.stack(
+                [
+                    total_w_sq,
+                    total_u_sq if total_u_sq is not None else zero,
+                    uncon_w_sq if uncon_w_sq is not None else zero,
+                    uncon_u_sq if uncon_u_sq is not None else zero,
+                ]
+            )
+            if dist.is_initialized():
+                dist.all_reduce(norm_vec, op=dist.ReduceOp.SUM)
+            w_norm = float(norm_vec[0].clamp(min=0.0).sqrt().item())
+            u_norm = float(norm_vec[1].clamp(min=0.0).sqrt().item())
+            uw_norm = float(norm_vec[2].clamp(min=0.0).sqrt().item())
+            uu_norm = float(norm_vec[3].clamp(min=0.0).sqrt().item())
+            self.last_step_norms = StepNormStats(
+                weight_norm=w_norm,
+                update_norm=u_norm,
+                update_weight_ratio=(u_norm / w_norm) if w_norm > 0.0 else 0.0,
+                unconstrained_weight_norm=uw_norm,
+                unconstrained_update_norm=uu_norm,
+                unconstrained_update_weight_ratio=(
+                    (uu_norm / uw_norm) if uw_norm > 0.0 else 0.0
+                ),
+            )
 
         return loss
 

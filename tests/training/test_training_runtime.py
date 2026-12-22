@@ -931,3 +931,182 @@ def test_output_shards_manifest_rejects_bad_prefix_totals_or_pinned_hash(
     (ds_dir / "manifest.json").write_text(json.dumps(bad_pinned), encoding="utf-8")
     with pytest.raises(ValueError, match="canonical SHA-256 mismatch"):
         load_dataset_manifest(str(ds_dir), require_phase1_strata=True)
+
+
+def test_wandb_metadata_stays_in_config_only_and_metrics_are_prefixed(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Static metadata belongs in wandb.config only (never run.summary) to avoid empty charts."""
+    import sys
+    import types
+
+    from marin_dna.models.bimamba_moe.flops import compute_flops
+    from marin_dna.models.bimamba_moe.spec import BiMamba2MoeSpec
+    from marin_dna.training.telemetry import (
+        MetricsTracker,
+        build_run_metadata,
+        compute_step_metrics,
+    )
+
+    spec = BiMamba2MoeSpec()
+    flops = compute_flops(spec)
+    metadata = build_run_metadata(
+        model_spec=spec,
+        flop_breakdown=flops,
+        dp=2,
+        cp=1,
+        ep=2,
+        optimizer_name="adamh",
+        seq_len=64,
+        global_batch_tokens=256,
+        git_sha="deadbeef",
+        gpu_type="NVIDIA H100 80GB HBM3",
+        world_size=2,
+    )
+    assert set(metadata.keys()) == {"model", "parallel", "train", "run"}
+    assert metadata["model"]["active_params"] > 0
+    assert metadata["parallel"] == {"dp": 2, "cp": 1, "ep": 2, "world_size": 2}
+    assert metadata["train"]["optimizer"] == "adamh"
+
+    captured: dict[str, object] = {}
+
+    class _FakeRun:
+        def __init__(self) -> None:
+            self.summary: dict[str, object] = {}
+            self.logged: list[tuple[int, dict[str, float | int]]] = []
+            self.url = (
+                "https://forge.coreweave.com/wandb/eric-czech/marin-dna-2/runs/fake"
+            )
+            self.id = "fake"
+
+        def log(self, payload: dict[str, float | int], step: int) -> None:
+            self.logged.append((step, payload))
+
+        def finish(self) -> None:
+            captured["finished"] = True
+
+    fake_run = _FakeRun()
+    fake_wandb = types.ModuleType("wandb")
+    fake_wandb.Settings = lambda **kw: kw  # type: ignore[attr-defined]
+
+    def _fake_init(**kwargs: object) -> _FakeRun:
+        captured["init_kwargs"] = kwargs
+        return fake_run
+
+    fake_wandb.init = _fake_init  # type: ignore[attr-defined]
+    monkeypatch.setitem(sys.modules, "wandb", fake_wandb)
+
+    tracker = MetricsTracker(
+        tmp_path / "metrics.jsonl",
+        metadata=metadata,
+        enable_wandb=True,
+        wandb_api_key="test-key",
+    )
+    # Static metadata must live ONLY in wandb.config, never in run.summary.
+    assert fake_run.summary == {}
+    init_kwargs = captured["init_kwargs"]
+    assert isinstance(init_kwargs, dict)
+    assert init_kwargs["config"] == metadata
+
+    metrics = compute_step_metrics(
+        loss=1.5,
+        masked_acc=0.4,
+        masked_fraction=0.15,
+        duration=1.0,
+        global_batch_tokens=256,
+        world_size=2,
+        total_tokens=256,
+        flops_per_token=flops,
+        lr=1e-3,
+        grad_norm=0.8,
+        weight_norm=10.0,
+        update_norm=0.01,
+        update_weight_ratio=0.001,
+        unconstrained_weight_norm=2.0,
+        unconstrained_update_weight_ratio=0.002,
+        moe_max_load_ratio_mean=1.1,
+        moe_max_load_ratio_worst=1.2,
+        moe_dead_experts=0,
+        moe_bias_std=0.01,
+        peak_mem_gb=12.5,
+    )
+    assert all("/" in k for k in metrics)
+    assert metrics["optim/weight_norm"] == pytest.approx(10.0)
+    assert metrics["optim/update_norm"] == pytest.approx(0.01)
+    assert metrics["optim/update_weight_ratio"] == pytest.approx(0.001)
+    assert metrics["optim/unconstrained_weight_norm"] == pytest.approx(2.0)
+    assert metrics["optim/unconstrained_update_weight_ratio"] == pytest.approx(0.002)
+    tracker.log(1, metrics)
+    tracker.close()
+    assert len(fake_run.logged) == 1
+
+
+@pytest.mark.parametrize("kind", ["adamh", "muonh"])
+def test_optimizer_step_computes_exact_global_and_unconstrained_norms(
+    kind: str,
+) -> None:
+    """MarinHyperballOptimizer.step() records exact pre-step weight and realized delta L2 norms."""
+    torch = pytest.importorskip("torch")
+
+    from marin_dna.training.optimizers import (
+        HyperballOptimizerConfig,
+        MarinHyperballOptimizer,
+        OptimizerKind,
+    )
+
+    torch.manual_seed(0)
+    model = torch.nn.Module()
+    model.embed_tokens = torch.nn.Parameter(torch.randn(16, 8))
+    model.norm = torch.nn.Parameter(torch.ones(8))
+    model.proj = torch.nn.Parameter(torch.randn(8, 8))
+    model.unused = torch.nn.Parameter(torch.full((4,), 2.0))
+    model.register_buffer("router_bias", torch.full((4,), 100.0))
+
+    opt = MarinHyperballOptimizer(
+        model.named_parameters(),
+        HyperballOptimizerConfig(
+            kind=OptimizerKind(kind),
+            learning_rate=1e-2,
+            adam_lr=5e-3,
+        ),
+    )
+
+    pre = {name: p.detach().float().clone() for name, p in model.named_parameters()}
+    model.embed_tokens.grad = torch.randn_like(model.embed_tokens)
+    model.norm.grad = torch.randn_like(model.norm)
+    model.proj.grad = torch.randn_like(model.proj)
+    model.unused.grad = None
+
+    opt.step()
+    stats = opt.last_step_norms
+
+    expected_w = sum(v.square().sum() for v in pre.values()).sqrt().item()
+    expected_u = (
+        sum(
+            (p.detach().float() - pre[name]).square().sum()
+            for name, p in model.named_parameters()
+        )
+        .sqrt()
+        .item()
+    )
+    uncon_names = ("embed_tokens", "norm", "unused")
+    expected_uw = sum(pre[n].square().sum() for n in uncon_names).sqrt().item()
+    expected_uu = (
+        sum(
+            (dict(model.named_parameters())[n].detach().float() - pre[n]).square().sum()
+            for n in uncon_names
+        )
+        .sqrt()
+        .item()
+    )
+
+    assert stats.weight_norm == pytest.approx(expected_w, rel=1e-5)
+    assert stats.update_norm == pytest.approx(expected_u, rel=1e-5)
+    assert stats.update_weight_ratio == pytest.approx(expected_u / expected_w, rel=1e-5)
+    assert stats.unconstrained_weight_norm == pytest.approx(expected_uw, rel=1e-5)
+    assert stats.unconstrained_update_norm == pytest.approx(expected_uu, rel=1e-5)
+    assert stats.unconstrained_update_weight_ratio == pytest.approx(
+        expected_uu / expected_uw, rel=1e-5
+    )
+    # router_bias buffer (norm=200) must not pollute trainable weight_norm.
+    assert stats.weight_norm < 50.0
