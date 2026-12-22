@@ -25,7 +25,7 @@ from torch.distributed.checkpoint.state_dict import (
     set_state_dict,
 )
 from torch.distributed.checkpoint.stateful import Stateful
-from torch.distributed.tensor import DTensor, Replicate, Shard
+from torch.distributed.tensor import DTensor, Shard
 
 from marin_dna.backends.distributed import ParallelMesh
 from marin_dna.training.checkpoint_config import (
@@ -88,14 +88,6 @@ def _wrap_ep_tensor_for_dcp(
     local_t = tensor.to_local() if hasattr(tensor, "to_local") else tensor
     global_shape = (global_expert_count, *tensor.shape[1:])
     global_stride = _row_major_stride(global_shape)
-    if parallel_mesh.config.cp > 1:
-        return DTensor.from_local(
-            local_t,
-            parallel_mesh.ep_dp_cp_mesh,
-            [Shard(0), Replicate()],
-            shape=global_shape,
-            stride=global_stride,
-        )
     return DTensor.from_local(
         local_t,
         parallel_mesh.ep_dp_mesh,
