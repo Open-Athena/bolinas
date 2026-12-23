@@ -966,17 +966,35 @@ def run_training(cfg: TrainRunConfig) -> dict[str, Any]:
                 local_weight_total = local_masked_total
 
             if parallel_mesh is not None and parallel_mesh.config.world_size > 1:
-                denom_pair = torch.stack([local_weight_total, local_masked_total])
-                dist.all_reduce(
-                    denom_pair,
-                    op=dist.ReduceOp.SUM,
-                    group=parallel_mesh.dp_cp_group,
-                )
-                global_weight_total = denom_pair[0]
-                global_masked = denom_pair[1]
+                if parallel_mesh.config.cp > 1:
+                    local_pad_count = (~attention_mask).sum(dtype=torch.float32)
+                    denom_vec = torch.stack(
+                        [local_weight_total, local_masked_total, local_pad_count]
+                    )
+                    dist.all_reduce(
+                        denom_vec,
+                        op=dist.ReduceOp.SUM,
+                        group=parallel_mesh.dp_cp_group,
+                    )
+                    global_weight_total = denom_vec[0]
+                    global_masked = denom_vec[1]
+                    batch_all_valid = bool(denom_vec[2].item() == 0.0)
+                else:
+                    assert batch is not None
+                    denom_pair = torch.stack([local_weight_total, local_masked_total])
+                    dist.all_reduce(
+                        denom_pair,
+                        op=dist.ReduceOp.SUM,
+                        group=parallel_mesh.dp_cp_group,
+                    )
+                    global_weight_total = denom_pair[0]
+                    global_masked = denom_pair[1]
+                    batch_all_valid = bool(batch.attention_mask.all())
             else:
+                assert batch is not None
                 global_weight_total = local_weight_total
                 global_masked = local_masked_total
+                batch_all_valid = bool(batch.attention_mask.all())
 
             local_loss_sum = torch.zeros((), dtype=torch.float32, device=device)
             local_unweighted_loss_sum = torch.zeros(
@@ -1023,7 +1041,7 @@ def run_training(cfg: TrainRunConfig) -> dict[str, Any]:
                 ):
                     out = runtime(
                         mb_ids,
-                        attention_mask=mb_attn,
+                        attention_mask=None if batch_all_valid else mb_attn,
                         labels=mb_labels,
                         is_lowercase=mb_lower,
                         repeat_weight=cfg.repeat_weight,
