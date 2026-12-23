@@ -16,7 +16,7 @@
     </style>
   </defs>
   <rect x="0" y="0" width="1280" height="444" fill="#ffffff"/>
-  <text x="24" y="30" class="title">Figure 2. WSM and paired WSD learning-rate bowls per width (10:1 decontaminated validation loss)</text>
+  <text x="24" y="30" class="title">Diagnostic Figure A. WSM and paired WSD learning-rate bowls per width (10:1 validation loss)</text>
   <text x="24" y="48" class="subtitle">Solid: WSM (mean (no reproj)) | Dashed: paired 20%-tail WSD (1-sqrt) | Dotted: live unmerged | Vertical tick: ScalingHeuristic v0 prior center</text>
   <rect x="56.0" y="92.0" width="204.0" height="252.0" class="frame"/>
   <text x="56.0" y="76.0" class="panel-title">d = 256 (L=3)</text>

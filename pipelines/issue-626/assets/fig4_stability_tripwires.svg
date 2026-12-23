@@ -16,7 +16,7 @@
     </style>
   </defs>
   <rect x="0" y="0" width="1240" height="620" fill="#ffffff"/>
-  <text x="28" y="30" class="title">Figure 4. Aggregated stability tripwires across widths (best-LR runs, final 10% mean and peak)</text>
+  <text x="28" y="30" class="title">Figure 3. Aggregated stability tripwires across widths (best-LR runs, final 10% mean and peak)</text>
   <text x="28" y="48" class="subtitle">Checking Gate 3 telemetry fidelity: comparing small widths against d=512..768 across all #625 stability tripwires</text>
   <rect x="64.0" y="84.0" width="241.5" height="132.0" class="frame"/>
   <text x="64.0" y="78.0" class="panel-title" style="font-size:11px">Logits: logsumexp² (z-loss)</text>

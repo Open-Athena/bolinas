@@ -131,7 +131,7 @@ def render_fig1_compute_scaling(
 
     lines.append(
         '  <text x="28" y="32" class="title">'
-        "Figure 1. Scaling floor probe: 10:1 decontaminated validation loss vs. compute C and empirical local slopes"
+        "Figure 2. Finding the minimum viable compute scale (10:1 validation loss vs. compute)"
         "</text>"
     )
     lines.append(
@@ -235,7 +235,7 @@ def render_fig1_compute_scaling(
         f'height="{rp_y1 - rp_y0:.1f}" class="frame"/>'
     )
     lines.append(
-        '  <text x="655" y="84" class="panel-title">B. Empirical local slopes d log(L) / d log(C) (finite differences)</text>'
+        '  <text x="655" y="84" class="panel-title">B. Rate of loss reduction per log-compute step (local slope)</text>'
     )
     sl_lo = min(all_sl) * 1.25 if all_sl else -0.025
     sl_hi = max([*all_sl, 0.002])
@@ -317,7 +317,7 @@ def render_fig2_lr_bowls(analysis: dict[str, Any]) -> str:
     )
     lines.append(
         '  <text x="24" y="30" class="title">'
-        "Figure 2. WSM and paired WSD learning-rate bowls per width (10:1 decontaminated validation loss)"
+        "Diagnostic Figure A. WSM and paired WSD learning-rate bowls per width (10:1 validation loss)"
         "</text>"
     )
     lines.append(
@@ -471,7 +471,7 @@ def render_fig3_wsm_vs_wsd(analysis: dict[str, Any]) -> str:
 
     lines.append(
         '  <text x="28" y="32" class="title">'
-        "Figure 3. Paired WSM vs. WSD fidelity and merge-variant comparison (35,399 decontaminated windows)"
+        "Diagnostic Figure B. Pooled WSM vs. WSD scatter and Hyperball reprojection penalty"
         "</text>"
     )
     lines.append(
@@ -615,7 +615,7 @@ def render_fig4_stability_tripwires(analysis: dict[str, Any]) -> str:
 
     lines.append(
         '  <text x="28" y="30" class="title">'
-        "Figure 4. Aggregated stability tripwires across widths (best-LR runs, final 10% mean and peak)"
+        "Figure 3. Aggregated stability tripwires across widths (best-LR runs, final 10% mean and peak)"
         "</text>"
     )
     lines.append(

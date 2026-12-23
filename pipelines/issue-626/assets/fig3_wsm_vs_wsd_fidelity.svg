@@ -16,7 +16,7 @@
     </style>
   </defs>
   <rect x="0" y="0" width="1160" height="500" fill="#ffffff"/>
-  <text x="28" y="32" class="title">Figure 3. Paired WSM vs. WSD fidelity and merge-variant comparison (35,399 decontaminated windows)</text>
+  <text x="28" y="32" class="title">Diagnostic Figure B. Pooled WSM vs. WSD scatter and Hyperball reprojection penalty</text>
   <text x="28" y="51" class="subtitle">Left: all paired runs for primary variant mean (no reproj) | Right: mean L_WSM - L_WSD (nats) across all 4 merge rules and widths</text>
   <rect x="80.0" y="92.0" width="440.0" height="332.0" class="frame"/>
   <text x="80" y="80" class="panel-title">A. Paired WSM vs. WSD 10:1 validation loss</text>

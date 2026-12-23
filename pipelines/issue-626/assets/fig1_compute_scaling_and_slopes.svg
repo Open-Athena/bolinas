@@ -16,7 +16,7 @@
     </style>
   </defs>
   <rect x="0" y="0" width="1160" height="520" fill="#ffffff"/>
-  <text x="28" y="32" class="title">Figure 1. Scaling floor probe: 10:1 decontaminated validation loss vs. compute C and empirical local slopes</text>
+  <text x="28" y="32" class="title">Figure 2. Finding the minimum viable compute scale (10:1 validation loss vs. compute)</text>
   <text x="28" y="51" class="subtitle">Best-LR WSM (mean (no reproj)) milestones and final paired WSD cooldowns across d=256..768 (no Chinchilla curve fit) | Recommended d_ref=384, C_min=2.7e17 FLOPs</text>
   <rect x="80.0" y="96.0" width="480.0" height="348.0" class="frame"/>
   <text x="80" y="84" class="panel-title">A. Best-LR 10:1 validation loss vs. compute C (log-log)</text>
@@ -84,7 +84,7 @@
   <text x="320.0" y="482.0" text-anchor="middle" class="axis-title">Training Compute C (FLOPs, log scale)</text>
   <g transform="translate(22,270.0) rotate(-90)"><text x="0" y="0" text-anchor="middle" class="axis-title">10:1 Decontaminated Val Loss (nats, log scale)</text></g>
   <rect x="655.0" y="96.0" width="475.0" height="348.0" class="frame"/>
-  <text x="655" y="84" class="panel-title">B. Empirical local slopes d log(L) / d log(C) (finite differences)</text>
+  <text x="655" y="84" class="panel-title">B. Rate of loss reduction per log-compute step (local slope)</text>
   <line x1="669.7" y1="96.0" x2="669.7" y2="444.0" class="grid"/>
   <text x="669.7" y="460.0" text-anchor="middle" class="tick">3.0e16</text>
   <line x1="716.0" y1="96.0" x2="716.0" y2="444.0" class="grid"/>
