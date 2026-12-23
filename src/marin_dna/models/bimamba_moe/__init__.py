@@ -12,7 +12,13 @@ from marin_dna.models.bimamba_moe.scaling import ScalingHeuristic as ScalingHeur
 from marin_dna.models.bimamba_moe.scaling import (
     ScalingRecommendation as ScalingRecommendation,
 )
+from marin_dna.models.bimamba_moe.spec import (
+    DEFAULT_CONV_INITIALIZER_RANGE as DEFAULT_CONV_INITIALIZER_RANGE,
+)
 from marin_dna.models.bimamba_moe.spec import BiMamba2MoeSpec as BiMamba2MoeSpec
+from marin_dna.models.bimamba_moe.spec import (
+    default_initializer_range as default_initializer_range,
+)
 from marin_dna.models.bimamba_moe.spec import (
     default_moe_intermediate_size as default_moe_intermediate_size,
 )

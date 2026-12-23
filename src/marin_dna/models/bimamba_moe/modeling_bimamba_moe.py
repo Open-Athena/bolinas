@@ -736,6 +736,7 @@ class BiMamba2MoePreTrainedModel(PreTrainedModel):
 
     def _init_weights(self, module: nn.Module) -> None:
         std = float(self.config.initializer_range)
+        conv_std = float(self.config.conv_initializer_range)
         if isinstance(module, nn.Linear):
             nn.init.normal_(module.weight, mean=0.0, std=std)
             if module.bias is not None:
@@ -743,7 +744,7 @@ class BiMamba2MoePreTrainedModel(PreTrainedModel):
         elif isinstance(module, nn.Embedding):
             nn.init.normal_(module.weight, mean=0.0, std=std)
         elif isinstance(module, nn.Conv1d):
-            nn.init.normal_(module.weight, mean=0.0, std=std)
+            nn.init.normal_(module.weight, mean=0.0, std=conv_std)
             if module.bias is not None:
                 nn.init.zeros_(module.bias)
         elif isinstance(module, (nn.RMSNorm, RMSNormGated)):
@@ -772,6 +773,8 @@ class BiMamba2MoeModel(BiMamba2MoePreTrainedModel):
         )
         self.norm = nn.RMSNorm(config.hidden_size, eps=config.rms_norm_eps)
         self.gradient_checkpointing = False
+        self.last_residual_sq_sum: torch.Tensor | None = None
+        self.last_residual_elem_count: torch.Tensor | None = None
         self.post_init()
 
     def forward(
@@ -798,6 +801,23 @@ class BiMamba2MoeModel(BiMamba2MoePreTrainedModel):
                     hidden_states, token_valid=token_valid, exec_hooks=exec_hooks
                 )
             all_moe_stats.append(stats)
+
+        with torch.no_grad():
+            if token_valid is not None:
+                h_sq = hidden_states.detach().float().square().sum(dim=-1)
+                self.last_residual_sq_sum = (h_sq * token_valid.to(h_sq.dtype)).sum()
+                self.last_residual_elem_count = token_valid.sum(
+                    dtype=torch.float32
+                ) * float(hidden_states.shape[-1])
+            else:
+                self.last_residual_sq_sum = (
+                    hidden_states.detach().float().square().sum()
+                )
+                self.last_residual_elem_count = torch.tensor(
+                    float(hidden_states.numel()),
+                    dtype=torch.float32,
+                    device=hidden_states.device,
+                )
 
         hidden_states = self.norm(hidden_states)
         return hidden_states, tuple(all_moe_stats)

@@ -1,6 +1,8 @@
 """End-to-end distributed training loop for Bi-Mamba-2 MoE."""
 
 import hashlib
+import math
+import tempfile
 import time
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
@@ -9,6 +11,7 @@ from typing import Any
 import numpy as np
 import torch
 import torch.distributed as dist
+from torch.distributed.tensor import DTensor, Shard
 
 from marin_dna.backends.distributed import (
     ParallelConfig,
@@ -17,6 +20,7 @@ from marin_dna.backends.distributed import (
 )
 from marin_dna.backends.engine import (
     BiMamba2MoeRuntime,
+    _unwrap_block,
     apply_activation_checkpointing,
     apply_fsdp2,
     sync_ep_cp_expert_grads,
@@ -63,16 +67,25 @@ from marin_dna.training.lr_schedule import (
     lr_schedule_multiplier,
     validate_schedule_and_merges,
 )
-from marin_dna.training.merging import WsmMergeManager
+from marin_dna.training.merging import WsmMergeManager, temporary_model_weights
 from marin_dna.training.optimizers import (
     HyperballOptimizerConfig,
     MarinHyperballOptimizer,
-    clip_grad_norm_distributed,
+    clip_grad_norm_with_stats_distributed,
 )
 from marin_dna.training.telemetry import (
     MetricsTracker,
     build_run_metadata,
     compute_step_metrics,
+)
+from marin_dna.training.validation import (
+    DecontamValidationDataset,
+    evaluate_decontaminated_mlm,
+    load_decontaminated_validation_dataset,
+)
+from marin_dna.training.validation_config import (
+    DEFAULT_SOFTMASK_REPEAT_WEIGHT,
+    ValidationConfig,
 )
 
 
@@ -89,17 +102,21 @@ class TrainRunConfig:
         default_factory=HyperballOptimizerConfig
     )
     checkpoint: CheckpointConfig = field(default_factory=CheckpointConfig)
+    validation: ValidationConfig | None = None
 
     seq_len: int = 8192
     global_batch_size: int = 8
     grad_accum_steps: int = 1
     total_steps: int = 100
+    repeat_weight: float = DEFAULT_SOFTMASK_REPEAT_WEIGHT
     lr_schedule: LrScheduleConfig = field(default_factory=LrScheduleConfig)
     merge_windows: tuple[MergeWindowConfig, ...] = ()
     seed: int = 42
-    steps_per_shard: int = 1
+    steps_per_shard: int = 64
     prefetch_workers: int = 4
     prefetch_steps: int = 24
+    data_cache_dir: str | None = None
+    data_cache_max_bytes: int = 6 * 1024 * 1024 * 1024
     startup_timeout_seconds: float = 600.0
     step_timeout_seconds: float = 300.0
     bf16: bool = True
@@ -122,11 +139,19 @@ class TrainRunConfig:
     def __post_init__(self) -> None:
         if not isinstance(self.merge_windows, tuple):
             object.__setattr__(self, "merge_windows", tuple(self.merge_windows))
+        if not math.isfinite(self.repeat_weight) or self.repeat_weight < 0.0:
+            raise ValueError(
+                f"repeat_weight must be finite and >= 0.0, got {self.repeat_weight}"
+            )
+        allow_in_memory_eval = (
+            self.validation is not None and self.validation.eval_merged_windows
+        )
         validate_schedule_and_merges(
             self.lr_schedule,
             self.merge_windows,
             total_steps=self.total_steps,
             permanent_root=self.checkpoint.permanent_root,
+            allow_in_memory_eval=allow_in_memory_eval,
         )
 
 
@@ -338,7 +363,7 @@ def _transfer_and_scatter_batch(
     vocab_size: int,
     parallel_mesh: ParallelMesh | None,
     device: torch.device,
-) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
+) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor]:
     """Transfer a prefetched batch to GPU (pinned async H2D) and scatter across CP ranks."""
     use_cuda = device.type == "cuda"
     use_compact_i8 = use_cuda and vocab_size <= 127
@@ -356,6 +381,7 @@ def _transfer_and_scatter_batch(
                     batch.input_ids.astype(pack_np_dtype, copy=False),
                     batch.labels.astype(pack_np_dtype, copy=False),
                     batch.attention_mask.astype(pack_np_dtype, copy=False),
+                    batch.is_lowercase.astype(pack_np_dtype, copy=False),
                 ],
                 axis=0,
             )
@@ -365,18 +391,20 @@ def _transfer_and_scatter_batch(
                 packed_dev[0].to(torch.long),
                 packed_dev[1].to(torch.long),
                 packed_dev[2].bool(),
+                packed_dev[3].bool(),
             )
         return (
             torch.as_tensor(batch.input_ids, dtype=torch.long, device=device),
             torch.as_tensor(batch.labels, dtype=torch.long, device=device),
             torch.as_tensor(batch.attention_mask, dtype=torch.bool, device=device),
+            torch.as_tensor(batch.is_lowercase, dtype=torch.bool, device=device),
         )
 
     assert parallel_mesh is not None
     cp_group = parallel_mesh.cp_group
     cp_src = dist.get_process_group_ranks(cp_group)[0]
     local_packed = torch.empty(
-        (3, local_batch_size, local_seq_len), dtype=pack_t_dtype, device=device
+        (4, local_batch_size, local_seq_len), dtype=pack_t_dtype, device=device
     )
     scatter_list: list[torch.Tensor] | None = None
     if cp_rank == 0:
@@ -386,6 +414,7 @@ def _transfer_and_scatter_batch(
                 batch.input_ids.astype(pack_np_dtype, copy=False),
                 batch.labels.astype(pack_np_dtype, copy=False),
                 batch.attention_mask.astype(pack_np_dtype, copy=False),
+                batch.is_lowercase.astype(pack_np_dtype, copy=False),
             ],
             axis=0,
         )
@@ -404,7 +433,152 @@ def _transfer_and_scatter_batch(
         local_packed[0].to(torch.long),
         local_packed[1].to(torch.long),
         local_packed[2].bool(),
+        local_packed[3].bool(),
     )
+
+
+@torch.no_grad()
+def _compute_weight_and_mamba_tripwires(
+    model: BiMamba2MoeForMaskedLM, *, device: torch.device
+) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor]:
+    """Compute global (final_norm_rms, embed_rms, router_rms, dt_bias_rms, decay_rate_max)."""
+    world_size = dist.get_world_size() if dist.is_initialized() else 1
+
+    def _local_weighted_sq(param: torch.Tensor) -> tuple[torch.Tensor, int]:
+        local = param.to_local() if hasattr(param, "to_local") else param
+        sq = local.detach().float().square().sum()
+        if not isinstance(param, DTensor) and world_size > 1:
+            sq = sq * (1.0 / float(world_size))
+        return sq, int(param.numel())
+
+    final_norm_sq, final_norm_n = _local_weighted_sq(model.model.norm.weight)
+    embed_sq, embed_n = _local_weighted_sq(model.model.embed_tokens.weight)
+
+    router_sq = torch.zeros((), dtype=torch.float32, device=device)
+    router_n = 0
+    dt_bias_sq = torch.zeros((), dtype=torch.float32, device=device)
+    dt_bias_n = 0
+    decay_max = torch.zeros((), dtype=torch.float32, device=device)
+
+    for layer_mod in model.model.layers:
+        layer = _unwrap_block(layer_mod)
+        r_sq, r_n = _local_weighted_sq(layer.moe.router.weight)
+        router_sq = router_sq + r_sq
+        router_n += r_n
+
+        for mixer in (layer.mamba_fwd, layer.mamba_rev):
+            dt_sq, dt_n = _local_weighted_sq(mixer.dt_bias)
+            dt_bias_sq = dt_bias_sq + dt_sq
+            dt_bias_n += dt_n
+            a_local = (
+                mixer.A_log.to_local()
+                if hasattr(mixer.A_log, "to_local")
+                else mixer.A_log
+            )
+            if a_local.numel() > 0:
+                decay_max = torch.maximum(
+                    decay_max, torch.exp(a_local.detach().float()).max()
+                )
+
+    sq_vec = torch.stack([final_norm_sq, embed_sq, router_sq, dt_bias_sq])
+    if dist.is_initialized():
+        dist.all_reduce(sq_vec, op=dist.ReduceOp.SUM)
+        dist.all_reduce(decay_max, op=dist.ReduceOp.MAX)
+
+    final_norm_rms = (sq_vec[0] / float(max(final_norm_n, 1))).clamp(min=0.0).sqrt()
+    embed_rms = (sq_vec[1] / float(max(embed_n, 1))).clamp(min=0.0).sqrt()
+    router_rms = (sq_vec[2] / float(max(router_n, 1))).clamp(min=0.0).sqrt()
+    dt_bias_rms = (sq_vec[3] / float(max(dt_bias_n, 1))).clamp(min=0.0).sqrt()
+    return final_norm_rms, embed_rms, router_rms, dt_bias_rms, decay_max
+
+
+@torch.no_grad()
+def _compute_min_layer_expert_grad_ratio(
+    model: BiMamba2MoeForMaskedLM,
+    global_counts: torch.Tensor,
+    parallel_mesh: ParallelMesh | None,
+    *,
+    device: torch.device,
+) -> torch.Tensor:
+    """Compute worst-layer ratio of minimum to mean active routed-expert gradient norm."""
+    num_layers = len(model.model.layers)
+    if num_layers == 0:
+        return torch.zeros((), dtype=torch.float32, device=device)
+
+    ep_size = parallel_mesh.config.ep if parallel_mesh is not None else 1
+    ep_rank = parallel_mesh.ep_rank if parallel_mesh is not None else 0
+    num_experts = int(model.config.num_experts)
+    ep_local_e = num_experts // ep_size
+    ep_offset = ep_rank * ep_local_e
+
+    active_cnt = torch.zeros(num_layers, dtype=torch.float32, device=device)
+    active_sum = torch.zeros(num_layers, dtype=torch.float32, device=device)
+    active_min = torch.full(
+        (num_layers,), float("inf"), dtype=torch.float32, device=device
+    )
+    needs_dist_reduce = False
+
+    for layer_idx, layer_mod in enumerate(model.model.layers):
+        layer = _unwrap_block(layer_mod)
+        experts = layer.moe.experts
+        ref_param = experts.gate_proj
+        if isinstance(ref_param, DTensor):
+            needs_dist_reduce = True
+            mesh_size = int(ref_param.device_mesh.size())
+            mesh_rank = int(ref_param.device_mesh.get_local_rank())
+            _shard_sz, shard_off = Shard(0)._local_shard_size_and_offset(
+                ref_param.shape[0], mesh_size, mesh_rank
+            )
+            e_start = ep_offset + int(shard_off)
+        else:
+            if ep_size > 1:
+                needs_dist_reduce = True
+            e_start = ep_offset
+
+        local_ref = (
+            ref_param.to_local() if hasattr(ref_param, "to_local") else ref_param
+        )
+        m_local = int(local_ref.shape[0])
+        if m_local == 0:
+            continue
+
+        g_sq = torch.zeros(m_local, dtype=torch.float32, device=device)
+        for p in (experts.gate_proj, experts.up_proj, experts.down_proj):
+            if p.grad is None:
+                continue
+            g_loc = p.grad.to_local() if hasattr(p.grad, "to_local") else p.grad
+            g_sq = (
+                g_sq
+                + torch.linalg.vector_norm(
+                    g_loc.detach(), dim=(1, 2), dtype=torch.float32
+                ).square()
+            )
+        g_norm = g_sq.sqrt()
+
+        active = global_counts[layer_idx, e_start : e_start + m_local] > 0
+        cnt = active.sum(dtype=torch.float32)
+        active_cnt[layer_idx] = cnt
+        active_sum[layer_idx] = torch.where(
+            active, g_norm, torch.zeros_like(g_norm)
+        ).sum()
+        active_min[layer_idx] = torch.where(
+            active, g_norm, torch.full_like(g_norm, float("inf"))
+        ).min()
+
+    if needs_dist_reduce and dist.is_initialized():
+        sum_pack = torch.stack([active_cnt, active_sum], dim=0)
+        dist.all_reduce(sum_pack, op=dist.ReduceOp.SUM)
+        active_cnt = sum_pack[0]
+        active_sum = sum_pack[1]
+        dist.all_reduce(active_min, op=dist.ReduceOp.MIN)
+
+    mean_g = active_sum / active_cnt.clamp(min=1.0)
+    ratios = torch.where(
+        (active_cnt > 0.0) & (mean_g > 0.0) & torch.isfinite(active_min),
+        active_min / mean_g.clamp(min=1e-12),
+        torch.zeros_like(mean_g),
+    )
+    return ratios.min()
 
 
 def _merge_microbatch_moe_stats(
@@ -461,7 +635,9 @@ def run_training(cfg: TrainRunConfig) -> dict[str, Any]:
         torch.manual_seed(cfg.seed)
         np.random.seed(cfg.seed)
 
-    use_cuda = torch.cuda.is_available()
+    use_cuda = torch.cuda.is_available() and (
+        not dist.is_initialized() or dist.get_backend() == "nccl"
+    )
     device_type = "cuda" if use_cuda else "cpu"
     device = torch.device(device_type)
 
@@ -497,6 +673,7 @@ def run_training(cfg: TrainRunConfig) -> dict[str, Any]:
         if cfg.merge_windows
         else None
     )
+    val_dataset: DecontamValidationDataset | None = None
 
     try:
         torch.manual_seed(cfg.seed)
@@ -570,6 +747,9 @@ def run_training(cfg: TrainRunConfig) -> dict[str, Any]:
             loaded_from_init = True
             load_dcp_checkpoint(stateful, loaded_commit, load_merge_state=False)
             loaded_checkpoint_step = stateful.step
+
+        if loaded_commit is not None:
+            optimizer.capture_hyperball_reference_norms()
         startup_watchdog.heartbeat()
 
         manifest_info = load_dataset_manifest(
@@ -578,6 +758,10 @@ def run_training(cfg: TrainRunConfig) -> dict[str, Any]:
             require_pinned_export=cfg.require_pinned_export,
         )
         startup_watchdog.heartbeat()
+
+        if cfg.validation is not None:
+            val_dataset = load_decontaminated_validation_dataset(cfg.validation)
+            startup_watchdog.heartbeat()
 
         if (
             use_cuda
@@ -605,7 +789,7 @@ def run_training(cfg: TrainRunConfig) -> dict[str, Any]:
             dp=cfg.parallel.dp,
             cp=cfg.parallel.cp,
             ep=cfg.parallel.ep,
-            optimizer_name=cfg.optimizer.kind.value,
+            optimizer=cfg.optimizer,
             seq_len=cfg.seq_len,
             global_batch_tokens=global_batch_tokens,
             total_steps=cfg.total_steps,
@@ -615,6 +799,10 @@ def run_training(cfg: TrainRunConfig) -> dict[str, Any]:
             git_sha=cfg.git_sha,
             gpu_type=cfg.gpu_type,
             world_size=world_size,
+            repeat_weight=cfg.repeat_weight,
+            validation=cfg.validation,
+            seed=cfg.seed,
+            grad_accum_steps=cfg.grad_accum_steps,
         )
         tracker = MetricsTracker(
             cfg.metrics_path,
@@ -637,6 +825,13 @@ def run_training(cfg: TrainRunConfig) -> dict[str, Any]:
     if cfg.max_steps_this_invocation is not None:
         end_step = min(end_step, start_step + cfg.max_steps_this_invocation)
 
+    resolved_cache_dir: str | None = cfg.data_cache_dir
+    if resolved_cache_dir is None and cfg.data_prefix.rstrip("/").startswith("s3://"):
+        resolved_cache_dir = str(
+            Path(tempfile.gettempdir())
+            / f"marin_dna_rg_cache_{manifest_info.inventory_sha256[:12]}"
+        )
+
     sample_start = dp_rank * local_batch_size
     sample_indices = range(sample_start, sample_start + local_batch_size)
     if cp_rank == 0:
@@ -651,6 +846,8 @@ def run_training(cfg: TrainRunConfig) -> dict[str, Any]:
             validate_schema=cfg.validate_dataset_schema,
             num_workers=cfg.prefetch_workers,
             prefetch_steps=cfg.prefetch_steps,
+            local_cache_dir=resolved_cache_dir,
+            local_cache_max_bytes=cfg.data_cache_max_bytes,
             use_subprocess=use_cuda,
         )
 
@@ -659,6 +856,8 @@ def run_training(cfg: TrainRunConfig) -> dict[str, Any]:
     replay_fingerprints: list[dict[str, Any]] = []
     post_scatter_fingerprints: list[dict[str, Any]] = []
     merged_checkpoints: list[dict[str, Any]] = []
+    live_eval_results: list[dict[str, Any]] = []
+    merged_eval_results: list[dict[str, Any]] = []
     preempted = False
     prof = cfg.collect_step_profile
 
@@ -687,13 +886,15 @@ def run_training(cfg: TrainRunConfig) -> dict[str, Any]:
                         }
                     )
 
-            input_ids, labels, attention_mask = _transfer_and_scatter_batch(
-                batch=batch,
-                local_batch_size=local_batch_size,
-                local_seq_len=local_seq_len,
-                vocab_size=hf_config.vocab_size,
-                parallel_mesh=parallel_mesh,
-                device=device,
+            input_ids, labels, attention_mask, is_lowercase = (
+                _transfer_and_scatter_batch(
+                    batch=batch,
+                    local_batch_size=local_batch_size,
+                    local_seq_len=local_seq_len,
+                    vocab_size=hf_config.vocab_size,
+                    parallel_mesh=parallel_mesh,
+                    device=device,
+                )
             )
             if cfg.record_replay_fingerprints:
                 ids_cpu = input_ids.detach().cpu().numpy()
@@ -729,19 +930,46 @@ def run_training(cfg: TrainRunConfig) -> dict[str, Any]:
             optimizer.set_lr_multiplier(lr_mult)
             optimizer.zero_grad(set_to_none=True)
 
-            local_masked_total = (labels != -100).sum(dtype=torch.float32)
+            local_masked_mask = labels != -100
+            local_masked_total = local_masked_mask.sum(dtype=torch.float32)
+            if cfg.repeat_weight != 1.0:
+                local_tok_weights = torch.where(
+                    is_lowercase,
+                    torch.full(
+                        labels.shape,
+                        float(cfg.repeat_weight),
+                        dtype=torch.float32,
+                        device=device,
+                    ),
+                    torch.ones(labels.shape, dtype=torch.float32, device=device),
+                ) * local_masked_mask.to(torch.float32)
+                local_weight_total = local_tok_weights.sum(dtype=torch.float32)
+            else:
+                local_weight_total = local_masked_total
+
             if parallel_mesh is not None and parallel_mesh.config.world_size > 1:
-                global_masked = local_masked_total.clone()
+                denom_pair = torch.stack([local_weight_total, local_masked_total])
                 dist.all_reduce(
-                    global_masked,
+                    denom_pair,
                     op=dist.ReduceOp.SUM,
                     group=parallel_mesh.dp_cp_group,
                 )
+                global_weight_total = denom_pair[0]
+                global_masked = denom_pair[1]
             else:
+                global_weight_total = local_weight_total
                 global_masked = local_masked_total
 
             local_loss_sum = torch.zeros((), dtype=torch.float32, device=device)
+            local_unweighted_loss_sum = torch.zeros(
+                (), dtype=torch.float32, device=device
+            )
             local_correct = torch.zeros((), dtype=torch.float32, device=device)
+            local_lse_sq_sum = torch.zeros((), dtype=torch.float32, device=device)
+            local_valid_tok_count = torch.zeros((), dtype=torch.float32, device=device)
+            local_logits_max_abs = torch.zeros((), dtype=torch.float32, device=device)
+            local_res_sq_sum = torch.zeros((), dtype=torch.float32, device=device)
+            local_res_elem_count = torch.zeros((), dtype=torch.float32, device=device)
             micro_moe_stats: list[tuple[MoeLayerStats, ...]] = []
 
             fwd_elapsed = 0.0
@@ -755,13 +983,19 @@ def run_training(cfg: TrainRunConfig) -> dict[str, Any]:
                     model.set_requires_gradient_sync(is_last_mb)
 
                 if cfg.grad_accum_steps == 1:
-                    mb_ids, mb_labels, mb_attn = input_ids, labels, attention_mask
+                    mb_ids, mb_labels, mb_attn, mb_lower = (
+                        input_ids,
+                        labels,
+                        attention_mask,
+                        is_lowercase,
+                    )
                 else:
                     s0 = mb_idx * micro_batch_size
                     s1 = s0 + micro_batch_size
                     mb_ids = input_ids[s0:s1]
                     mb_labels = labels[s0:s1]
                     mb_attn = attention_mask[s0:s1]
+                    mb_lower = is_lowercase[s0:s1]
 
                 t_f0 = time.perf_counter() if prof else 0.0
                 with torch.amp.autocast(
@@ -773,17 +1007,48 @@ def run_training(cfg: TrainRunConfig) -> dict[str, Any]:
                         mb_ids,
                         attention_mask=mb_attn,
                         labels=mb_labels,
+                        is_lowercase=mb_lower,
+                        repeat_weight=cfg.repeat_weight,
                         global_masked_override=global_masked,
+                        global_loss_weight_override=global_weight_total,
                     )
                 assert out.loss is not None
                 assert out.moe_stats is not None
                 assert runtime.last_local_loss_sum is not None
+                assert runtime.last_local_unweighted_loss_sum is not None
                 with torch.no_grad():
                     local_loss_sum = local_loss_sum + runtime.last_local_loss_sum
+                    local_unweighted_loss_sum = (
+                        local_unweighted_loss_sum
+                        + runtime.last_local_unweighted_loss_sum
+                    )
                     mb_masked = mb_labels != -100
+                    logits_f = out.logits.detach().float()
                     local_correct = local_correct + (
-                        (out.logits.detach().argmax(dim=-1) == mb_labels) & mb_masked
+                        (logits_f.argmax(dim=-1) == mb_labels) & mb_masked
                     ).sum(dtype=torch.float32)
+
+                    mb_valid_f = mb_attn.to(torch.float32)
+                    lse = torch.logsumexp(logits_f, dim=-1)
+                    local_lse_sq_sum = (
+                        local_lse_sq_sum + (lse.square() * mb_valid_f).sum()
+                    )
+                    local_valid_tok_count = local_valid_tok_count + mb_valid_f.sum()
+                    mb_max_abs = (logits_f.abs().amax(dim=-1) * mb_valid_f).max()
+                    local_logits_max_abs = torch.maximum(
+                        local_logits_max_abs, mb_max_abs
+                    )
+
+                    if (
+                        model.model.last_residual_sq_sum is not None
+                        and model.model.last_residual_elem_count is not None
+                    ):
+                        local_res_sq_sum = (
+                            local_res_sq_sum + model.model.last_residual_sq_sum
+                        )
+                        local_res_elem_count = (
+                            local_res_elem_count + model.model.last_residual_elem_count
+                        )
                 micro_moe_stats.append(out.moe_stats)
                 if prof:
                     if use_cuda:
@@ -805,19 +1070,21 @@ def run_training(cfg: TrainRunConfig) -> dict[str, Any]:
 
             t3 = time.perf_counter()
             sync_ep_cp_expert_grads(model, parallel_mesh)
-            grad_norm = clip_grad_norm_distributed(
+            grad_norm_stats = clip_grad_norm_with_stats_distributed(
                 model.named_parameters(),
                 cfg.optimizer.max_grad_norm,
                 cp_size=cfg.parallel.cp,
                 ep_size=cfg.parallel.ep,
             )
+            grad_norm = grad_norm_stats.total
+            grad_norm_unconstrained = grad_norm_stats.unconstrained
             optimizer.step()
             if prof and use_cuda:
                 torch.cuda.synchronize(device)
             t4 = time.perf_counter()
 
             step_moe_stats = _merge_microbatch_moe_stats(micro_moe_stats)
-            load_mean, load_worst, dead_experts = sync_qb_biases(
+            qb_stats = sync_qb_biases(
                 model,
                 step_moe_stats,
                 parallel_mesh,
@@ -828,20 +1095,34 @@ def run_training(cfg: TrainRunConfig) -> dict[str, Any]:
             t5 = time.perf_counter()
 
             with torch.no_grad():
-                stats_vec = torch.stack(
-                    [local_loss_sum, local_correct, local_masked_total]
+                hyperball_drift = optimizer.compute_hyperball_max_drift(
+                    reduce_distributed=False
                 )
-                if dist.is_initialized():
-                    dist.all_reduce(stats_vec, op=dist.ReduceOp.SUM)
-                packed_telemetry = torch.stack(
+                (
+                    final_norm_rms_t,
+                    embed_rms_t,
+                    router_rms_t,
+                    dt_bias_rms_t,
+                    decay_rate_max_t,
+                ) = _compute_weight_and_mamba_tripwires(model, device=device)
+                min_expert_grad_ratio_t = _compute_min_layer_expert_grad_ratio(
+                    model,
+                    qb_stats.global_counts,
+                    parallel_mesh,
+                    device=device,
+                )
+
+                sum_stats_vec = torch.stack(
                     [
-                        stats_vec[0],
-                        stats_vec[1],
-                        stats_vec[2],
-                        load_mean.float(),
-                        load_worst.float(),
-                        dead_experts.float(),
-                        bias_std.float(),
+                        local_loss_sum,
+                        local_weight_total,
+                        local_unweighted_loss_sum,
+                        local_correct,
+                        local_masked_total,
+                        local_lse_sq_sum,
+                        local_valid_tok_count,
+                        local_res_sq_sum,
+                        local_res_elem_count,
                     ]
                 )
                 if use_cuda:
@@ -851,22 +1132,70 @@ def run_training(cfg: TrainRunConfig) -> dict[str, Any]:
                         dtype=torch.float32,
                         device=device,
                     )
-                    if dist.is_initialized():
-                        dist.all_reduce(local_peak_gb, op=dist.ReduceOp.MAX)
-                    packed_telemetry = torch.cat(
-                        [packed_telemetry, local_peak_gb.unsqueeze(0)]
-                    )
+                else:
+                    local_peak_gb = torch.zeros((), dtype=torch.float32, device=device)
+
+                max_stats_vec = torch.stack(
+                    [
+                        local_logits_max_abs,
+                        hyperball_drift,
+                        local_peak_gb,
+                    ]
+                )
+                if dist.is_initialized():
+                    dist.all_reduce(sum_stats_vec, op=dist.ReduceOp.SUM)
+                    dist.all_reduce(max_stats_vec, op=dist.ReduceOp.MAX)
+
+                packed_telemetry = torch.cat(
+                    [
+                        sum_stats_vec,
+                        max_stats_vec,
+                        torch.stack(
+                            [
+                                qb_stats.load_mean.float(),
+                                qb_stats.load_worst.float(),
+                                qb_stats.dead_experts.float(),
+                                bias_std.float(),
+                                qb_stats.routing_entropy_norm.float(),
+                                min_expert_grad_ratio_t.float(),
+                                final_norm_rms_t.float(),
+                                embed_rms_t.float(),
+                                router_rms_t.float(),
+                                dt_bias_rms_t.float(),
+                                decay_rate_max_t.float(),
+                            ]
+                        ),
+                    ]
+                )
                 t_vals = packed_telemetry.tolist()
 
-            denom_masked = max(float(t_vals[2]), 1.0)
-            g_loss = float(t_vals[0]) / denom_masked
-            g_acc = float(t_vals[1]) / denom_masked
-            g_frac = float(t_vals[2]) / float(global_batch_tokens)
-            load_mean_val = float(t_vals[3])
-            load_worst_val = float(t_vals[4])
-            dead_experts_val = round(float(t_vals[5]))
-            bias_std_val = float(t_vals[6])
-            peak_mem_gb = float(t_vals[7]) if use_cuda else 0.0
+            denom_weight = max(float(t_vals[1]), 1e-9)
+            denom_masked = max(float(t_vals[4]), 1.0)
+            denom_valid = max(float(t_vals[6]), 1.0)
+            denom_res = max(float(t_vals[8]), 1.0)
+
+            g_loss = float(t_vals[0]) / denom_weight
+            g_loss_unweighted = float(t_vals[2]) / denom_masked
+            g_acc = float(t_vals[3]) / denom_masked
+            g_frac = float(t_vals[4]) / float(global_batch_tokens)
+            logits_lse_sq = float(t_vals[5]) / denom_valid
+            activations_res_rms = math.sqrt(max(float(t_vals[7]) / denom_res, 0.0))
+
+            logits_max_abs_val = float(t_vals[9])
+            hyperball_max_drift_val = float(t_vals[10])
+            peak_mem_gb = float(t_vals[11]) if use_cuda else 0.0
+
+            load_mean_val = float(t_vals[12])
+            load_worst_val = float(t_vals[13])
+            dead_experts_val = round(float(t_vals[14]))
+            bias_std_val = float(t_vals[15])
+            routing_entropy_norm_val = float(t_vals[16])
+            min_expert_grad_ratio_val = float(t_vals[17])
+            final_norm_rms_val = float(t_vals[18])
+            embed_rms_val = float(t_vals[19])
+            router_rms_val = float(t_vals[20])
+            dt_bias_rms_val = float(t_vals[21])
+            decay_rate_max_val = float(t_vals[22])
 
             t6 = time.perf_counter()
             duration = t6 - t0
@@ -887,7 +1216,8 @@ def run_training(cfg: TrainRunConfig) -> dict[str, Any]:
                     }
                 )
 
-            stateful.step = step + 1
+            completed_step = step + 1
+            stateful.step = completed_step
             stateful.total_tokens += global_batch_tokens
             stateful.total_flops += float(
                 global_batch_tokens * flops.train_flops_per_token
@@ -895,6 +1225,7 @@ def run_training(cfg: TrainRunConfig) -> dict[str, Any]:
 
             metrics = compute_step_metrics(
                 loss=g_loss,
+                loss_unweighted=g_loss_unweighted,
                 masked_acc=g_acc,
                 masked_fraction=g_frac,
                 duration=duration,
@@ -904,6 +1235,7 @@ def run_training(cfg: TrainRunConfig) -> dict[str, Any]:
                 flops_per_token=flops,
                 lr=cfg.optimizer.learning_rate * lr_mult,
                 grad_norm=grad_norm,
+                grad_norm_unconstrained=grad_norm_unconstrained,
                 weight_norm=optimizer.last_step_norms.weight_norm,
                 update_norm=optimizer.last_step_norms.update_norm,
                 update_weight_ratio=optimizer.last_step_norms.update_weight_ratio,
@@ -911,20 +1243,72 @@ def run_training(cfg: TrainRunConfig) -> dict[str, Any]:
                 unconstrained_update_weight_ratio=(
                     optimizer.last_step_norms.unconstrained_update_weight_ratio
                 ),
+                hyperball_max_drift=hyperball_max_drift_val,
+                logits_logsumexp_sq=logits_lse_sq,
+                logits_max_abs=logits_max_abs_val,
+                final_norm_rms=final_norm_rms_val,
+                embed_rms=embed_rms_val,
+                router_rms=router_rms_val,
                 moe_max_load_ratio_mean=load_mean_val,
                 moe_max_load_ratio_worst=load_worst_val,
                 moe_dead_experts=dead_experts_val,
                 moe_bias_std=bias_std_val,
+                moe_routing_entropy_norm=routing_entropy_norm_val,
+                moe_min_layer_expert_grad_ratio=min_expert_grad_ratio_val,
+                activations_residual_rms=activations_res_rms,
+                mamba_decay_rate_max=decay_rate_max_val,
+                mamba_dt_bias_rms=dt_bias_rms_val,
                 peak_mem_gb=peak_mem_gb,
             )
-            if tracker is not None:
-                tracker.log(step, metrics)
-            step_history.append({"step": step, **metrics})
+
+            step_eval_metrics: dict[str, float | int] = {}
 
             if merge_manager is not None:
-                assert cfg.checkpoint.permanent_root is not None
+                eval_merged_cb = None
+                if (
+                    val_dataset is not None
+                    and cfg.validation is not None
+                    and cfg.validation.eval_merged_windows
+                ):
+                    val_cfg = cfg.validation
+                    ds_ref = val_dataset
+
+                    def _eval_merged_window(
+                        window: MergeWindowConfig,
+                        target_step: int,
+                        buffers: dict[str, torch.Tensor],
+                        *,
+                        _val_cfg: ValidationConfig = val_cfg,
+                        _ds_ref: DecontamValidationDataset = ds_ref,
+                        _out_metrics: dict[str, float | int] = step_eval_metrics,
+                    ) -> None:
+                        with temporary_model_weights(model, buffers):
+                            report = evaluate_decontaminated_mlm(
+                                runtime,
+                                _ds_ref,
+                                repeat_weight=_val_cfg.repeat_weight,
+                                batch_size=_val_cfg.batch_size,
+                                bf16=cfg.bf16,
+                                parallel_mesh=parallel_mesh,
+                                device=device,
+                                on_progress=step_watchdog.heartbeat,
+                            )
+                        _out_metrics.update(
+                            report.to_metrics(prefix=f"val_wsm/{window.name}")
+                        )
+                        merged_eval_results.append(
+                            {
+                                "window": window.name,
+                                "step": target_step,
+                                "report": asdict(report),
+                            }
+                        )
+                        step_watchdog.heartbeat()
+
+                    eval_merged_cb = _eval_merged_window
+
                 flushed_merges = merge_manager.on_step_end(
-                    step + 1,
+                    completed_step,
                     model=model,
                     total_tokens=stateful.total_tokens,
                     total_flops=stateful.total_flops,
@@ -933,13 +1317,46 @@ def run_training(cfg: TrainRunConfig) -> dict[str, Any]:
                     rank=rank,
                     parallel_mesh=parallel_mesh,
                     global_num_experts=cfg.model_spec.num_experts,
+                    on_merged_ready=eval_merged_cb,
                 )
                 merged_checkpoints.extend(asdict(c) for c in flushed_merges)
+
+            if val_dataset is not None and cfg.validation is not None:
+                live_eval_due = (
+                    cfg.validation.eval_every > 0
+                    and completed_step % cfg.validation.eval_every == 0
+                ) or (cfg.validation.eval_final and completed_step == end_step)
+                if live_eval_due:
+                    live_report = evaluate_decontaminated_mlm(
+                        runtime,
+                        val_dataset,
+                        repeat_weight=cfg.validation.repeat_weight,
+                        batch_size=cfg.validation.batch_size,
+                        bf16=cfg.bf16,
+                        parallel_mesh=parallel_mesh,
+                        device=device,
+                        on_progress=step_watchdog.heartbeat,
+                    )
+                    step_eval_metrics.update(live_report.to_metrics(prefix="val"))
+                    live_eval_results.append(
+                        {
+                            "step": completed_step,
+                            "report": asdict(live_report),
+                        }
+                    )
+                    step_watchdog.heartbeat()
+
+            combined_metrics = (
+                {**metrics, **step_eval_metrics} if step_eval_metrics else metrics
+            )
+            if tracker is not None:
+                tracker.log(step, combined_metrics)
+            step_history.append({"step": step, **combined_metrics})
 
             should_preempt = preempt.is_triggered(distributed=dist.is_initialized())
             target_tier = plan_step_checkpoint_tier(
                 cfg.checkpoint,
-                completed_step=step + 1,
+                completed_step=completed_step,
                 end_step=end_step,
                 preempted=should_preempt,
             )
@@ -990,6 +1407,8 @@ def run_training(cfg: TrainRunConfig) -> dict[str, Any]:
         "loaded_checkpoint_tier": loaded_tier.value if loaded_tier else None,
         "loaded_from_init": loaded_from_init,
         "merged_checkpoints": merged_checkpoints,
+        "live_evals": live_eval_results,
+        "merged_evals": merged_eval_results,
         "total_tokens": stateful.total_tokens,
         "total_flops": stateful.total_flops,
         "preempted": preempted,

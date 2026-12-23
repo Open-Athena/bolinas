@@ -501,6 +501,7 @@ def test_bf16_cross_entropy_casts_logits_to_fp32_without_sum_quantization() -> N
         num_experts_per_token=2,
         moe_intermediate_size=64,
         shared_expert_intermediate_size=64,
+        initializer_range=0.02,
     )
     torch.manual_seed(0)
     model = BiMamba2MoeForMaskedLM(BiMamba2MoeConfig.from_spec(spec)).to(
@@ -575,3 +576,90 @@ def test_hf_activation_checkpointing_backward_populates_grads() -> None:
     out.loss.backward()
     assert model.model.embed_tokens.weight.grad is not None
     assert model.model.layers[0].mamba_fwd.in_proj.weight.grad is not None
+
+
+def test_scaling_recipe_invariants_width_scaled_init_conv_fixed_and_dff64(
+    tmp_path: Path,
+) -> None:
+    from marin_dna.models.bimamba_moe.spec import (
+        DEFAULT_CONV_INITIALIZER_RANGE,
+        default_initializer_range,
+        default_moe_intermediate_size,
+    )
+
+    # Routed expert width rounds to multiples of 64: d_ff == d // 2 without sawtooth jump.
+    heuristic = ScalingHeuristic()
+    for d in (256, 384, 512, 640, 768, 896, 1024):
+        assert default_moe_intermediate_size(d) == d // 2
+        spec = heuristic.build_model_spec(d)
+        assert spec.moe_intermediate_size == d // 2
+        assert spec.initializer_range == pytest.approx(0.5 / math.sqrt(d), rel=1e-12)
+        assert spec.conv_initializer_range == pytest.approx(
+            DEFAULT_CONV_INITIALIZER_RANGE, rel=1e-12
+        )
+
+    # Explicit initializer overrides are honored.
+    override_spec = BiMamba2MoeSpec(
+        hidden_size=384,
+        num_hidden_layers=2,
+        num_heads=12,
+        moe_intermediate_size=192,
+        shared_expert_intermediate_size=384,
+        initializer_range=0.031,
+        conv_initializer_range=0.015,
+    )
+    assert override_spec.initializer_range == pytest.approx(0.031)
+    assert override_spec.conv_initializer_range == pytest.approx(0.015)
+
+    torch = pytest.importorskip("torch")
+    transformers = pytest.importorskip("transformers")
+    from marin_dna.models.bimamba_moe.configuration_bimamba_moe import BiMamba2MoeConfig
+    from marin_dna.models.bimamba_moe.modeling_bimamba_moe import BiMamba2MoeForMaskedLM
+
+    # Verify empirical init std scales as 0.5 / sqrt(d) for linears/embeddings/experts,
+    # while conv1d.weight remains fixed at 0.02 across widths.
+    for d, nheads in ((256, 8), (1024, 32)):
+        spec = BiMamba2MoeSpec(
+            vocab_size=64,
+            hidden_size=d,
+            num_hidden_layers=1,
+            num_heads=nheads,
+            head_dim=64,
+            expand=2,
+            d_state=64,
+            ngroups=1,
+            d_conv=4,
+            chunk_size=64,
+            num_experts=16,
+            num_experts_per_token=2,
+            moe_intermediate_size=default_moe_intermediate_size(d),
+            shared_expert_intermediate_size=d,
+        )
+        torch.manual_seed(123)
+        cfg = BiMamba2MoeConfig.from_spec(spec)
+        model = BiMamba2MoeForMaskedLM(cfg)
+        expected_std = default_initializer_range(d)
+
+        assert float(model.model.embed_tokens.weight.detach().std()) == pytest.approx(
+            expected_std, rel=0.08
+        )
+        assert float(
+            model.model.layers[0].mamba_fwd.in_proj.weight.detach().std()
+        ) == pytest.approx(expected_std, rel=0.05)
+        assert float(
+            model.model.layers[0].moe.experts.gate_proj.detach().std()
+        ) == pytest.approx(expected_std, rel=0.05)
+        assert float(model.lm_head.weight.detach().std()) == pytest.approx(
+            expected_std, rel=0.08
+        )
+        assert float(
+            model.model.layers[0].mamba_fwd.conv1d.weight.detach().std()
+        ) == pytest.approx(0.02, rel=0.10)
+
+    # HF save/reload preserves both initializer_range and conv_initializer_range.
+    save_dir = tmp_path / "hf_init_override"
+    model_ov = BiMamba2MoeForMaskedLM(BiMamba2MoeConfig.from_spec(override_spec))
+    model_ov.save_pretrained(save_dir)
+    reloaded = transformers.AutoModelForMaskedLM.from_pretrained(save_dir)
+    assert reloaded.config.initializer_range == pytest.approx(0.031)
+    assert reloaded.config.conv_initializer_range == pytest.approx(0.015)

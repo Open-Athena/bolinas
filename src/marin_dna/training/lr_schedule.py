@@ -281,6 +281,7 @@ def validate_schedule_and_merges(
     *,
     total_steps: int,
     permanent_root: str | None,
+    allow_in_memory_eval: bool = False,
 ) -> None:
     """Reject contradictory schedule, merge window, and checkpoint root combinations."""
     lr_schedule.validate_for_total_steps(total_steps)
@@ -288,9 +289,10 @@ def validate_schedule_and_merges(
         return
     if lr_schedule.kind is not LrScheduleKind.WSM:
         raise ValueError("merge_windows are only supported with the WSM schedule")
-    if permanent_root is None:
+    if permanent_root is None and not allow_in_memory_eval:
         raise ValueError(
-            "merge_windows require checkpoint.permanent_root to be configured"
+            "merge_windows require checkpoint.permanent_root or in-memory evaluation "
+            "to be configured"
         )
     seen_names: set[str] = set()
     for window in merge_windows:
