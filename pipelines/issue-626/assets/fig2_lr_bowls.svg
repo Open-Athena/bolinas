@@ -1,0 +1,188 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1280" height="444" viewBox="0 0 1280 444" role="img" aria-label="WSM and WSD learning-rate bowls per width across d=256..768">
+  <defs>
+    <style>
+    text { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif; }
+    .title { font-size: 16px; font-weight: 700; fill: #0f172a; }
+    .subtitle { font-size: 11.5px; fill: #475569; }
+    .panel-title { font-size: 13px; font-weight: 700; fill: #0f172a; }
+    .panel-sub { font-size: 10.5px; fill: #64748b; }
+    .axis-title { font-size: 11px; font-weight: 600; fill: #334155; }
+    .tick { font-size: 10px; fill: #475569; }
+    .legend { font-size: 10.5px; fill: #0f172a; }
+    .annot { font-size: 10px; font-weight: 600; fill: #0f172a; }
+    .grid { stroke: #e2e8f0; stroke-width: 1; }
+    .axis { stroke: #64748b; stroke-width: 1.2; }
+    .frame { fill: #ffffff; stroke: #cbd5e1; stroke-width: 1; }
+    </style>
+  </defs>
+  <rect x="0" y="0" width="1280" height="444" fill="#ffffff"/>
+  <text x="24" y="30" class="title">Figure 2. WSM and paired WSD learning-rate bowls per width (10:1 decontaminated validation loss)</text>
+  <text x="24" y="48" class="subtitle">Solid: WSM (mean (no reproj)) | Dashed: paired 20%-tail WSD (1-sqrt) | Dotted: live unmerged | Vertical tick: ScalingHeuristic v0 prior center</text>
+  <rect x="56.0" y="92.0" width="204.0" height="252.0" class="frame"/>
+  <text x="56.0" y="76.0" class="panel-title">d = 256 (L=3)</text>
+  <text x="56.0" y="88.0" class="panel-sub">best LR=0.002942 (interior)</text>
+  <line x1="56.0" y1="324.6" x2="260.0" y2="324.6" class="grid"/>
+  <text x="51.0" y="327.8" text-anchor="end" class="tick">1.200</text>
+  <line x1="56.0" y1="234.6" x2="260.0" y2="234.6" class="grid"/>
+  <text x="51.0" y="237.8" text-anchor="end" class="tick">1.220</text>
+  <line x1="56.0" y1="144.6" x2="260.0" y2="144.6" class="grid"/>
+  <text x="51.0" y="147.8" text-anchor="end" class="tick">1.240</text>
+  <line x1="188.0" y1="92.0" x2="188.0" y2="344.0" stroke="#94a3b8" stroke-width="1" stroke-dasharray="2,3"/>
+  <polyline fill="none" stroke="#94a3b8" stroke-width="1.4" stroke-dasharray="2,3" points="72.5,276.2 127.6,246.2 188.0,239.8 243.1,152.8"/>
+  <polyline fill="none" stroke="#0f172a" stroke-width="2.0" stroke-dasharray="5,3" points="72.5,283.0 127.6,317.3 188.0,300.9 243.1,262.7"/>
+  <polyline fill="none" stroke="#dc2626" stroke-width="2.4" points="72.5,282.8 127.6,316.8 188.0,256.4 243.1,126.4"/>
+  <circle cx="72.5" cy="282.8" r="5.0" fill="#dc2626" stroke="#ffffff" stroke-width="1"/>
+  <polygon points="72.5,279.0 76.5,283.0 72.5,287.0 68.5,283.0" fill="#ffffff" stroke="#0f172a" stroke-width="1.5"/>
+  <text x="72.5" y="358.0" text-anchor="middle" class="tick">0.1x</text>
+  <text x="72.5" y="370.0" text-anchor="middle" class="panel-sub">0.000981</text>
+  <circle cx="127.6" cy="316.8" r="4.0" fill="#dc2626" stroke="#ffffff" stroke-width="1"/>
+  <polygon points="127.6,313.3 131.6,317.3 127.6,321.3 123.6,317.3" fill="#ffffff" stroke="#0f172a" stroke-width="1.5"/>
+  <text x="127.6" y="358.0" text-anchor="middle" class="tick">0.3x</text>
+  <text x="127.6" y="370.0" text-anchor="middle" class="panel-sub">0.00294</text>
+  <circle cx="188.0" cy="256.4" r="4.0" fill="#dc2626" stroke="#ffffff" stroke-width="1"/>
+  <polygon points="188.0,296.9 192.0,300.9 188.0,304.9 184.0,300.9" fill="#ffffff" stroke="#0f172a" stroke-width="1.5"/>
+  <text x="188.0" y="358.0" text-anchor="middle" class="tick">1x</text>
+  <text x="188.0" y="370.0" text-anchor="middle" class="panel-sub">0.00981</text>
+  <circle cx="243.1" cy="126.4" r="4.0" fill="#dc2626" stroke="#ffffff" stroke-width="1"/>
+  <polygon points="243.1,258.7 247.1,262.7 243.1,266.7 239.1,262.7" fill="#ffffff" stroke="#0f172a" stroke-width="1.5"/>
+  <text x="243.1" y="358.0" text-anchor="middle" class="tick">3x</text>
+  <text x="243.1" y="370.0" text-anchor="middle" class="panel-sub">0.0294</text>
+  <text x="62.0" y="107.0" class="annot">3x-SE proxy lb: 14.6x / 6.1x</text>
+  <rect x="306.0" y="92.0" width="204.0" height="252.0" class="frame"/>
+  <text x="306.0" y="76.0" class="panel-title">d = 384 (L=4)</text>
+  <text x="306.0" y="88.0" class="panel-sub">best LR=0.002768 (interior)</text>
+  <line x1="306.0" y1="275.0" x2="510.0" y2="275.0" class="grid"/>
+  <text x="301.0" y="278.2" text-anchor="end" class="tick">1.200</text>
+  <line x1="306.0" y1="190.5" x2="510.0" y2="190.5" class="grid"/>
+  <text x="301.0" y="193.7" text-anchor="end" class="tick">1.220</text>
+  <line x1="306.0" y1="106.1" x2="510.0" y2="106.1" class="grid"/>
+  <text x="301.0" y="109.3" text-anchor="end" class="tick">1.240</text>
+  <line x1="438.0" y1="92.0" x2="438.0" y2="344.0" stroke="#94a3b8" stroke-width="1" stroke-dasharray="2,3"/>
+  <polyline fill="none" stroke="#94a3b8" stroke-width="1.4" stroke-dasharray="2,3" points="322.5,263.5 377.6,284.6 438.0,224.6 493.1,148.9"/>
+  <polyline fill="none" stroke="#0f172a" stroke-width="2.0" stroke-dasharray="5,3" points="322.5,271.9 377.6,317.3 438.0,290.9 493.1,246.4"/>
+  <polyline fill="none" stroke="#ea580c" stroke-width="2.4" points="322.5,272.2 377.6,310.7 438.0,253.6 493.1,126.4"/>
+  <circle cx="322.5" cy="272.2" r="5.0" fill="#ea580c" stroke="#ffffff" stroke-width="1"/>
+  <polygon points="322.5,267.9 326.5,271.9 322.5,275.9 318.5,271.9" fill="#ffffff" stroke="#0f172a" stroke-width="1.5"/>
+  <text x="322.5" y="358.0" text-anchor="middle" class="tick">0.1x</text>
+  <text x="322.5" y="370.0" text-anchor="middle" class="panel-sub">0.000923</text>
+  <circle cx="377.6" cy="310.7" r="4.0" fill="#ea580c" stroke="#ffffff" stroke-width="1"/>
+  <polygon points="377.6,313.3 381.6,317.3 377.6,321.3 373.6,317.3" fill="#ffffff" stroke="#0f172a" stroke-width="1.5"/>
+  <text x="377.6" y="358.0" text-anchor="middle" class="tick">0.3x</text>
+  <text x="377.6" y="370.0" text-anchor="middle" class="panel-sub">0.00277</text>
+  <circle cx="438.0" cy="253.6" r="4.0" fill="#ea580c" stroke="#ffffff" stroke-width="1"/>
+  <polygon points="438.0,286.9 442.0,290.9 438.0,294.9 434.0,290.9" fill="#ffffff" stroke="#0f172a" stroke-width="1.5"/>
+  <text x="438.0" y="358.0" text-anchor="middle" class="tick">1x</text>
+  <text x="438.0" y="370.0" text-anchor="middle" class="panel-sub">0.00923</text>
+  <circle cx="493.1" cy="126.4" r="4.0" fill="#ea580c" stroke="#ffffff" stroke-width="1"/>
+  <polygon points="493.1,242.4 497.1,246.4 493.1,250.4 489.1,246.4" fill="#ffffff" stroke="#0f172a" stroke-width="1.5"/>
+  <text x="493.1" y="358.0" text-anchor="middle" class="tick">3x</text>
+  <text x="493.1" y="370.0" text-anchor="middle" class="panel-sub">0.0277</text>
+  <rect x="356.5" y="300.9" width="6.4" height="6.4" fill="#f59e0b" stroke="#0f172a" stroke-width="1"/>
+  <rect x="387.6" y="303.1" width="6.4" height="6.4" fill="#f59e0b" stroke="#0f172a" stroke-width="1"/>
+  <text x="312.0" y="107.0" class="annot">Direct ±30% SNR: 30.6x / 26.7x</text>
+  <rect x="556.0" y="92.0" width="204.0" height="252.0" class="frame"/>
+  <text x="556.0" y="76.0" class="panel-title">d = 512 (L=6)</text>
+  <text x="556.0" y="88.0" class="panel-sub">best LR=0.002896 (interior)</text>
+  <line x1="556.0" y1="325.6" x2="760.0" y2="325.6" class="grid"/>
+  <text x="551.0" y="328.8" text-anchor="end" class="tick">1.180</text>
+  <line x1="556.0" y1="260.4" x2="760.0" y2="260.4" class="grid"/>
+  <text x="551.0" y="263.6" text-anchor="end" class="tick">1.200</text>
+  <line x1="556.0" y1="195.1" x2="760.0" y2="195.1" class="grid"/>
+  <text x="551.0" y="198.3" text-anchor="end" class="tick">1.220</text>
+  <line x1="556.0" y1="129.9" x2="760.0" y2="129.9" class="grid"/>
+  <text x="551.0" y="133.1" text-anchor="end" class="tick">1.240</text>
+  <line x1="688.0" y1="92.0" x2="688.0" y2="344.0" stroke="#94a3b8" stroke-width="1" stroke-dasharray="2,3"/>
+  <polyline fill="none" stroke="#94a3b8" stroke-width="1.4" stroke-dasharray="2,3" points="572.5,268.9 627.6,294.1 688.0,240.3 743.1,158.8"/>
+  <polyline fill="none" stroke="#0f172a" stroke-width="2.0" stroke-dasharray="5,3" points="572.5,277.2 627.6,317.3 688.0,281.7 743.1,245.6"/>
+  <polyline fill="none" stroke="#2563eb" stroke-width="2.4" points="572.5,277.0 627.6,311.4 688.0,269.6 743.1,126.4"/>
+  <circle cx="572.5" cy="277.0" r="5.0" fill="#2563eb" stroke="#ffffff" stroke-width="1"/>
+  <polygon points="572.5,273.2 576.5,277.2 572.5,281.2 568.5,277.2" fill="#ffffff" stroke="#0f172a" stroke-width="1.5"/>
+  <text x="572.5" y="358.0" text-anchor="middle" class="tick">0.1x</text>
+  <text x="572.5" y="370.0" text-anchor="middle" class="panel-sub">0.000965</text>
+  <circle cx="627.6" cy="311.4" r="4.0" fill="#2563eb" stroke="#ffffff" stroke-width="1"/>
+  <polygon points="627.6,313.3 631.6,317.3 627.6,321.3 623.6,317.3" fill="#ffffff" stroke="#0f172a" stroke-width="1.5"/>
+  <text x="627.6" y="358.0" text-anchor="middle" class="tick">0.3x</text>
+  <text x="627.6" y="370.0" text-anchor="middle" class="panel-sub">0.0029</text>
+  <circle cx="688.0" cy="269.6" r="4.0" fill="#2563eb" stroke="#ffffff" stroke-width="1"/>
+  <polygon points="688.0,277.7 692.0,281.7 688.0,285.7 684.0,281.7" fill="#ffffff" stroke="#0f172a" stroke-width="1.5"/>
+  <text x="688.0" y="358.0" text-anchor="middle" class="tick">1x</text>
+  <text x="688.0" y="370.0" text-anchor="middle" class="panel-sub">0.00965</text>
+  <circle cx="743.1" cy="126.4" r="4.0" fill="#2563eb" stroke="#ffffff" stroke-width="1"/>
+  <polygon points="743.1,241.6 747.1,245.6 743.1,249.6 739.1,245.6" fill="#ffffff" stroke="#0f172a" stroke-width="1.5"/>
+  <text x="743.1" y="358.0" text-anchor="middle" class="tick">3x</text>
+  <text x="743.1" y="370.0" text-anchor="middle" class="panel-sub">0.029</text>
+  <text x="562.0" y="107.0" class="annot">3x-SE proxy lb: 7.5x / 7.4x</text>
+  <rect x="806.0" y="92.0" width="204.0" height="252.0" class="frame"/>
+  <text x="806.0" y="76.0" class="panel-title">d = 640 (L=7)</text>
+  <text x="806.0" y="88.0" class="panel-sub">best LR=0.00246 (interior)</text>
+  <line x1="806.0" y1="299.1" x2="1010.0" y2="299.1" class="grid"/>
+  <text x="801.0" y="302.3" text-anchor="end" class="tick">1.180</text>
+  <line x1="806.0" y1="230.4" x2="1010.0" y2="230.4" class="grid"/>
+  <text x="801.0" y="233.6" text-anchor="end" class="tick">1.200</text>
+  <line x1="806.0" y1="161.7" x2="1010.0" y2="161.7" class="grid"/>
+  <text x="801.0" y="164.9" text-anchor="end" class="tick">1.220</text>
+  <line x1="806.0" y1="93.1" x2="1010.0" y2="93.1" class="grid"/>
+  <text x="801.0" y="96.3" text-anchor="end" class="tick">1.240</text>
+  <line x1="938.0" y1="92.0" x2="938.0" y2="344.0" stroke="#94a3b8" stroke-width="1" stroke-dasharray="2,3"/>
+  <polyline fill="none" stroke="#94a3b8" stroke-width="1.4" stroke-dasharray="2,3" points="822.5,268.0 877.6,292.6 938.0,245.0 993.1,126.4"/>
+  <polyline fill="none" stroke="#0f172a" stroke-width="2.0" stroke-dasharray="5,3" points="822.5,276.2 877.6,317.3 938.0,302.2 993.1,245.6"/>
+  <polyline fill="none" stroke="#7c3aed" stroke-width="2.4" points="822.5,275.7 877.6,313.3 938.0,265.8 993.1,141.7"/>
+  <circle cx="822.5" cy="275.7" r="5.0" fill="#7c3aed" stroke="#ffffff" stroke-width="1"/>
+  <polygon points="822.5,272.2 826.5,276.2 822.5,280.2 818.5,276.2" fill="#ffffff" stroke="#0f172a" stroke-width="1.5"/>
+  <text x="822.5" y="358.0" text-anchor="middle" class="tick">0.1x</text>
+  <text x="822.5" y="370.0" text-anchor="middle" class="panel-sub">0.00082</text>
+  <circle cx="877.6" cy="313.3" r="4.0" fill="#7c3aed" stroke="#ffffff" stroke-width="1"/>
+  <polygon points="877.6,313.3 881.6,317.3 877.6,321.3 873.6,317.3" fill="#ffffff" stroke="#0f172a" stroke-width="1.5"/>
+  <text x="877.6" y="358.0" text-anchor="middle" class="tick">0.3x</text>
+  <text x="877.6" y="370.0" text-anchor="middle" class="panel-sub">0.00246</text>
+  <circle cx="938.0" cy="265.8" r="4.0" fill="#7c3aed" stroke="#ffffff" stroke-width="1"/>
+  <polygon points="938.0,298.2 942.0,302.2 938.0,306.2 934.0,302.2" fill="#ffffff" stroke="#0f172a" stroke-width="1.5"/>
+  <text x="938.0" y="358.0" text-anchor="middle" class="tick">1x</text>
+  <text x="938.0" y="370.0" text-anchor="middle" class="panel-sub">0.0082</text>
+  <circle cx="993.1" cy="141.7" r="4.0" fill="#7c3aed" stroke="#ffffff" stroke-width="1"/>
+  <polygon points="993.1,241.6 997.1,245.6 993.1,249.6 989.1,245.6" fill="#ffffff" stroke="#0f172a" stroke-width="1.5"/>
+  <text x="993.1" y="358.0" text-anchor="middle" class="tick">3x</text>
+  <text x="993.1" y="370.0" text-anchor="middle" class="panel-sub">0.0246</text>
+  <text x="812.0" y="107.0" class="annot">3x-SE proxy lb: 5.6x / 7.5x</text>
+  <rect x="1056.0" y="92.0" width="204.0" height="252.0" class="frame"/>
+  <text x="1056.0" y="76.0" class="panel-title">d = 768 (L=8)</text>
+  <text x="1056.0" y="88.0" class="panel-sub">best LR=0.002227 (interior)</text>
+  <line x1="1056.0" y1="280.4" x2="1260.0" y2="280.4" class="grid"/>
+  <text x="1051.0" y="283.6" text-anchor="end" class="tick">1.180</text>
+  <line x1="1056.0" y1="211.6" x2="1260.0" y2="211.6" class="grid"/>
+  <text x="1051.0" y="214.8" text-anchor="end" class="tick">1.200</text>
+  <line x1="1056.0" y1="142.7" x2="1260.0" y2="142.7" class="grid"/>
+  <text x="1051.0" y="145.9" text-anchor="end" class="tick">1.220</text>
+  <line x1="1188.0" y1="92.0" x2="1188.0" y2="344.0" stroke="#94a3b8" stroke-width="1" stroke-dasharray="2,3"/>
+  <polyline fill="none" stroke="#94a3b8" stroke-width="1.4" stroke-dasharray="2,3" points="1072.5,264.4 1127.6,291.2 1188.0,218.4 1243.1,148.4"/>
+  <polyline fill="none" stroke="#0f172a" stroke-width="2.0" stroke-dasharray="5,3" points="1072.5,273.8 1127.6,317.3 1188.0,235.8 1243.1,240.7"/>
+  <polyline fill="none" stroke="#059669" stroke-width="2.4" points="1072.5,273.8 1127.6,312.4 1188.0,240.6 1243.1,126.4"/>
+  <circle cx="1072.5" cy="273.8" r="5.0" fill="#059669" stroke="#ffffff" stroke-width="1"/>
+  <polygon points="1072.5,269.8 1076.5,273.8 1072.5,277.8 1068.5,273.8" fill="#ffffff" stroke="#0f172a" stroke-width="1.5"/>
+  <text x="1072.5" y="358.0" text-anchor="middle" class="tick">0.1x</text>
+  <text x="1072.5" y="370.0" text-anchor="middle" class="panel-sub">0.000742</text>
+  <circle cx="1127.6" cy="312.4" r="4.0" fill="#059669" stroke="#ffffff" stroke-width="1"/>
+  <polygon points="1127.6,313.3 1131.6,317.3 1127.6,321.3 1123.6,317.3" fill="#ffffff" stroke="#0f172a" stroke-width="1.5"/>
+  <text x="1127.6" y="358.0" text-anchor="middle" class="tick">0.3x</text>
+  <text x="1127.6" y="370.0" text-anchor="middle" class="panel-sub">0.00223</text>
+  <circle cx="1188.0" cy="240.6" r="4.0" fill="#059669" stroke="#ffffff" stroke-width="1"/>
+  <polygon points="1188.0,231.8 1192.0,235.8 1188.0,239.8 1184.0,235.8" fill="#ffffff" stroke="#0f172a" stroke-width="1.5"/>
+  <text x="1188.0" y="358.0" text-anchor="middle" class="tick">1x</text>
+  <text x="1188.0" y="370.0" text-anchor="middle" class="panel-sub">0.00742</text>
+  <circle cx="1243.1" cy="126.4" r="4.0" fill="#059669" stroke="#ffffff" stroke-width="1"/>
+  <polygon points="1243.1,236.7 1247.1,240.7 1243.1,244.7 1239.1,240.7" fill="#ffffff" stroke="#0f172a" stroke-width="1.5"/>
+  <text x="1243.1" y="358.0" text-anchor="middle" class="tick">3x</text>
+  <text x="1243.1" y="370.0" text-anchor="middle" class="panel-sub">0.0223</text>
+  <text x="1062.0" y="107.0" class="annot">3x-SE proxy lb: 8.6x / 6.5x</text>
+  <text x="640.0" y="392" text-anchor="middle" class="axis-title">MuonH LR (multiplier of ScalingHeuristic prior and absolute value, log scale)</text>
+  <line x1="52" y1="416.0" x2="78" y2="416.0" stroke="#2563eb" stroke-width="2.4"/>
+  <circle cx="65" cy="416.0" r="4" fill="#2563eb"/>
+  <text x="86" y="420.0" class="legend">WSM (mean (no reproj))</text>
+  <line x1="280" y1="416.0" x2="306" y2="416.0" stroke="#0f172a" stroke-width="2.0" stroke-dasharray="5,3"/>
+  <polygon points="293,412.0 297,416.0 293,420.0 289,416.0" fill="#ffffff" stroke="#0f172a" stroke-width="1.5"/>
+  <text x="314" y="420.0" class="legend">Paired WSD (1-sqrt cooldown)</text>
+  <line x1="525" y1="416.0" x2="551" y2="416.0" stroke="#94a3b8" stroke-width="1.4" stroke-dasharray="2,3"/>
+  <text x="559" y="420.0" class="legend">Live unmerged at T</text>
+  <rect x="700" y="412.0" width="7" height="7" fill="#f59e0b" stroke="#0f172a" stroke-width="1"/>
+  <text x="714" y="420.0" class="legend">Direct ±30% Gate 4 perturbation (d=384)</text>
+</svg>
