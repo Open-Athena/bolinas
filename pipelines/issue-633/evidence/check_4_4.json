@@ -1,0 +1,48 @@
+{
+  "check_id": "4.4",
+  "title": "<stitch>, <eos>, and N boundary sanity",
+  "passed": true,
+  "summary": "stitch_ratio=0.984x, eos_ratio=0.989x, n_ratio=0.989x, special_prob=3.55e-04, nan_inf=0",
+  "thresholds": {
+    "boundary_window_bp": 16,
+    "logit_ratio_max": 1.5,
+    "special_prob_max": 0.001,
+    "nan_inf_max": 0
+  },
+  "metrics": {
+    "nan_inf_count": 0,
+    "clean_val_windows_checked": 35399,
+    "clean_val_masked_tokens": 18690545,
+    "mean_special_prob_mass": 0.00035464322030221503,
+    "buckets": {
+      "near_stitch": {
+        "masked_ce": 1.2334040927895087,
+        "masked_tokens": 2568,
+        "total_positions": 17455,
+        "max_abs_logit": 11.1875,
+        "logit_ratio_vs_interior": 0.9835164835164835
+      },
+      "near_eos": {
+        "masked_ce": 1.2401550457470387,
+        "masked_tokens": 3568,
+        "total_positions": 22945,
+        "max_abs_logit": 11.25,
+        "logit_ratio_vs_interior": 0.989010989010989
+      },
+      "near_n": {
+        "masked_ce": 1.2370092919817917,
+        "masked_tokens": 222,
+        "total_positions": 1432,
+        "max_abs_logit": 11.25,
+        "logit_ratio_vs_interior": 0.989010989010989
+      },
+      "interior": {
+        "masked_ce": 1.221226085081823,
+        "masked_tokens": 623137,
+        "total_positions": 4151147,
+        "max_abs_logit": 11.375,
+        "logit_ratio_vs_interior": 1.0
+      }
+    }
+  }
+}

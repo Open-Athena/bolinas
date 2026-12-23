@@ -1,0 +1,62 @@
+{
+  "l1_test_ablation": [
+    {
+      "num_layers": 1,
+      "direction": "left",
+      "train_zero_branch": null,
+      "reached_step": 200,
+      "full_ce": 0.015956126833771123,
+      "full_acc": 0.998046875,
+      "no_fwd_ce": 2.2809848017350305,
+      "no_fwd_acc": 0.23046875,
+      "no_rev_ce": 0.014137240874333656,
+      "no_rev_acc": 0.998046875
+    },
+    {
+      "num_layers": 1,
+      "direction": "right",
+      "train_zero_branch": null,
+      "reached_step": null,
+      "full_ce": 0.3289416888892447,
+      "full_acc": 0.859375,
+      "no_fwd_ce": 0.41365950062572665,
+      "no_fwd_acc": 0.8359375,
+      "no_rev_ce": 1.770299854571931,
+      "no_rev_acc": 0.259765625
+    }
+  ],
+  "l4_train_branch_zeroed": [
+    {
+      "num_layers": 4,
+      "direction": "left",
+      "train_zero_branch": "rev",
+      "reached_step": null,
+      "eval_ce": 1.4163783167023212,
+      "eval_acc": 0.283203125
+    },
+    {
+      "num_layers": 4,
+      "direction": "right",
+      "train_zero_branch": "rev",
+      "reached_step": null,
+      "eval_ce": 1.4420673297718167,
+      "eval_acc": 0.2578125
+    },
+    {
+      "num_layers": 4,
+      "direction": "left",
+      "train_zero_branch": "fwd",
+      "reached_step": null,
+      "eval_ce": 1.4040169465588406,
+      "eval_acc": 0.283203125
+    },
+    {
+      "num_layers": 4,
+      "direction": "right",
+      "train_zero_branch": "fwd",
+      "reached_step": null,
+      "eval_ce": 0.3478042606918734,
+      "eval_acc": 0.744140625
+    }
+  ]
+}

@@ -1,0 +1,98 @@
+{
+  "check_id": "2.1",
+  "title": "Left vs. right directional probe + ablation",
+  "passed": false,
+  "summary": "L=100.00% (no_fwd=20.90%, no_rev=24.02%); R=100.00% (no_rev=2.34%, no_fwd=24.02%); grad_ratio=1.134",
+  "thresholds": {
+    "separation_bp": 32,
+    "acc_min": 0.995,
+    "ce_max": 0.02,
+    "grad_ratio_min": 0.5,
+    "grad_ratio_max": 2.0,
+    "ablated_acc_min": 0.2,
+    "ablated_acc_max": 0.3,
+    "intact_acc_min": 0.99
+  },
+  "metrics": {
+    "left": {
+      "direction": "left",
+      "separation": 32,
+      "max_steps": 500,
+      "reached_step": 100,
+      "steps_run": 100,
+      "full_ce": 0.0004094870249673477,
+      "full_acc": 1.0,
+      "no_fwd_ce": 4.625176032957825,
+      "no_fwd_acc": 0.208984375,
+      "no_rev_ce": 4.472756579378256,
+      "no_rev_acc": 0.240234375,
+      "mean_fwd_grad_norm": 1.690391428612692,
+      "mean_rev_grad_norm": 1.6569790330603142,
+      "early50_fwd_grad_norm": 2.412198296123245,
+      "early50_rev_grad_norm": 2.4194839474620893,
+      "curve": [
+        {
+          "step": 1.0,
+          "eval_ce": 2.7286235105711967,
+          "eval_acc": 0.26171875
+        },
+        {
+          "step": 50.0,
+          "eval_ce": 0.6011984723154455,
+          "eval_acc": 0.931640625
+        },
+        {
+          "step": 100.0,
+          "eval_ce": 0.0004094870249673477,
+          "eval_acc": 1.0
+        }
+      ]
+    },
+    "right": {
+      "direction": "right",
+      "separation": 32,
+      "max_steps": 500,
+      "reached_step": 100,
+      "steps_run": 100,
+      "full_ce": 0.0005421689207878444,
+      "full_acc": 1.0,
+      "no_fwd_ce": 5.859514207701977,
+      "no_fwd_acc": 0.240234375,
+      "no_rev_ce": 4.389631990343332,
+      "no_rev_acc": 0.0234375,
+      "mean_fwd_grad_norm": 1.4292574337592274,
+      "mean_rev_grad_norm": 1.4912392772281293,
+      "early50_fwd_grad_norm": 2.4477973928829906,
+      "early50_rev_grad_norm": 2.4650203173965344,
+      "curve": [
+        {
+          "step": 1.0,
+          "eval_ce": 2.842277613468468,
+          "eval_acc": 0.240234375
+        },
+        {
+          "step": 50.0,
+          "eval_ce": 1.3866882042493671,
+          "eval_acc": 0.29296875
+        },
+        {
+          "step": 100.0,
+          "eval_ce": 0.0005421689207878444,
+          "eval_acc": 1.0
+        }
+      ]
+    },
+    "matched_grad_norm_ratio_fwd_over_rev": 1.1335480860957075,
+    "subchecks": {
+      "left_acc_ok": true,
+      "left_ce_ok": true,
+      "right_acc_ok": true,
+      "right_ce_ok": true,
+      "grad_ratio_ok": true,
+      "left_no_fwd_drops_to_chance": true,
+      "left_no_rev_intact": false,
+      "right_no_rev_drops_to_chance": false,
+      "right_no_fwd_intact": false
+    }
+  }
+}

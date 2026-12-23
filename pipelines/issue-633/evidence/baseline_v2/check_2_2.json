@@ -1,0 +1,82 @@
+{
+  "check_id": "2.2",
+  "title": "Inter-chunk state passing (d = 192)",
+  "passed": true,
+  "summary": "L=100.00% (ce=0.0004, step=100); R=100.00% (ce=0.0003, step=100)",
+  "thresholds": {
+    "separation_bp": 192,
+    "acc_min": 0.99,
+    "ce_max": 0.05,
+    "max_steps": 500
+  },
+  "metrics": {
+    "left": {
+      "direction": "left",
+      "separation": 192,
+      "max_steps": 500,
+      "reached_step": 100,
+      "steps_run": 100,
+      "full_ce": 0.00043788141317691043,
+      "full_acc": 1.0,
+      "no_fwd_ce": 2.10417617065832,
+      "no_fwd_acc": 0.236328125,
+      "no_rev_ce": 6.932637128873466,
+      "no_rev_acc": 0.236328125,
+      "mean_fwd_grad_norm": 2.3476227652916237,
+      "mean_rev_grad_norm": 2.944158101822911,
+      "early50_fwd_grad_norm": 2.47867526676026,
+      "early50_rev_grad_norm": 2.4818294612785916,
+      "curve": [
+        {
+          "step": 1.0,
+          "eval_ce": 2.905990414554253,
+          "eval_acc": 0.28515625
+        },
+        {
+          "step": 50.0,
+          "eval_ce": 1.243615567451343,
+          "eval_acc": 0.55859375
+        },
+        {
+          "step": 100.0,
+          "eval_ce": 0.00043788141317691043,
+          "eval_acc": 1.0
+        }
+      ]
+    },
+    "right": {
+      "direction": "right",
+      "separation": 192,
+      "max_steps": 500,
+      "reached_step": 100,
+      "steps_run": 100,
+      "full_ce": 0.0002632856863442612,
+      "full_acc": 1.0,
+      "no_fwd_ce": 4.763374004258367,
+      "no_fwd_acc": 0.25390625,
+      "no_rev_ce": 1.8153138658963144,
+      "no_rev_acc": 0.2578125,
+      "mean_fwd_grad_norm": 1.4794849110894277,
+      "mean_rev_grad_norm": 1.5491353532893257,
+      "early50_fwd_grad_norm": 2.521287697763394,
+      "early50_rev_grad_norm": 2.584752489462836,
+      "curve": [
+        {
+          "step": 1.0,
+          "eval_ce": 3.1784455141751096,
+          "eval_acc": 0.224609375
+        },
+        {
+          "step": 50.0,
+          "eval_ce": 0.7480447896523401,
+          "eval_acc": 0.935546875
+        },
+        {
+          "step": 100.0,
+          "eval_ce": 0.0002632856863442612,
+          "eval_acc": 1.0
+        }
+      ]
+    }
+  }
+}

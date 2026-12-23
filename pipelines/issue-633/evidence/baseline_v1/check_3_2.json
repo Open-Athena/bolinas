@@ -1,0 +1,28 @@
+{
+  "check_id": "3.2",
+  "title": "Frozen-router control",
+  "passed": false,
+  "summary": "CE_learned=1.233533, CE_frozen=1.234044, delta=-0.000511",
+  "thresholds": {
+    "max_delta_learned_minus_frozen": -0.002
+  },
+  "metrics": {
+    "ce_learned_10_1": 1.233532997025796,
+    "ce_frozen_10_1": 1.2340436354443327,
+    "ce_learned_1_1": 1.2228415074662602,
+    "ce_frozen_1_1": 1.2233039545296815,
+    "delta_10_1": -0.000510638418536713,
+    "delta_1_1": -0.0004624470634213562,
+    "per_stratum_delta_10_1": {
+      "eukaryotic_genic_windows": -0.0002681660232324301,
+      "gtdb_v220_imgpr": -0.000852305806970266,
+      "imgvr_untagged": -0.0006220773538032631,
+      "metagenomes": -0.0007441023126126822,
+      "mrna": -0.000572100390280994,
+      "mrna_splice_promoter": -0.00015553672393475715,
+      "ncrna": -0.00013114327124474912,
+      "organelle": -0.00010968466837568691,
+      "promoters": -0.0004636775035462559
+    }
+  }
+}

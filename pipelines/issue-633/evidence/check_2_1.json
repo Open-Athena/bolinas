@@ -1,0 +1,149 @@
+{
+  "check_id": "2.1",
+  "title": "Left vs. right directional probe + ablation",
+  "passed": false,
+  "summary": "L=99.61% (no_fwd=26.17%, no_rev=73.44%); R=100.00% (no_rev=25.39%, no_fwd=100.00%); grad_ratio=1.196",
+  "thresholds": {
+    "separation_bp": 32,
+    "acc_min": 0.995,
+    "ce_max": 0.02,
+    "grad_ratio_min": 0.5,
+    "grad_ratio_max": 2.0,
+    "ablated_acc_min": 0.2,
+    "ablated_acc_max": 0.3,
+    "intact_acc_min": 0.99
+  },
+  "metrics": {
+    "num_layers": 1,
+    "hidden_size": 384,
+    "diagnostic_note": "Single-layer (L=1) probe isolates single-branch routing without cross-layer relay; see baseline_v2/diag_2_1_ablation.json for the L=4 cross-layer ping-pong ablation diagnostic.",
+    "left": {
+      "direction": "left",
+      "num_layers": 1,
+      "batch_size": 64,
+      "muonh_lr": 0.005,
+      "adam_lr": 0.003,
+      "separation": 32,
+      "max_steps": 500,
+      "reached_step": 300,
+      "steps_run": 300,
+      "full_ce": 0.018034704222372966,
+      "full_acc": 0.99609375,
+      "no_fwd_ce": 2.1596237760968506,
+      "no_fwd_acc": 0.26171875,
+      "no_rev_ce": 0.5726108812195889,
+      "no_rev_acc": 0.734375,
+      "mean_fwd_grad_norm": 0.8684353608531266,
+      "mean_rev_grad_norm": 0.5023757634258931,
+      "early50_fwd_grad_norm": 1.5870360736492086,
+      "early50_rev_grad_norm": 1.602389944684122,
+      "curve": [
+        {
+          "step": 1.0,
+          "eval_ce": 2.417390356771648,
+          "eval_acc": 0.294921875
+        },
+        {
+          "step": 50.0,
+          "eval_ce": 1.4252167670056224,
+          "eval_acc": 0.20703125
+        },
+        {
+          "step": 100.0,
+          "eval_ce": 1.4105726738926023,
+          "eval_acc": 0.26171875
+        },
+        {
+          "step": 150.0,
+          "eval_ce": 1.4200349943712354,
+          "eval_acc": 0.263671875
+        },
+        {
+          "step": 200.0,
+          "eval_ce": 1.3061646850546822,
+          "eval_acc": 0.5234375
+        },
+        {
+          "step": 250.0,
+          "eval_ce": 0.8415197978370088,
+          "eval_acc": 0.4765625
+        },
+        {
+          "step": 300.0,
+          "eval_ce": 0.018034704222372966,
+          "eval_acc": 0.99609375
+        }
+      ]
+    },
+    "right": {
+      "direction": "right",
+      "num_layers": 1,
+      "batch_size": 64,
+      "muonh_lr": 0.005,
+      "adam_lr": 0.003,
+      "separation": 32,
+      "max_steps": 500,
+      "reached_step": 300,
+      "steps_run": 300,
+      "full_ce": 0.0019095208544968045,
+      "full_acc": 1.0,
+      "no_fwd_ce": 0.019716307733688154,
+      "no_fwd_acc": 1.0,
+      "no_rev_ce": 3.5703921315362095,
+      "no_rev_acc": 0.25390625,
+      "mean_fwd_grad_norm": 0.5062451696114406,
+      "mean_rev_grad_norm": 0.726115506207075,
+      "early50_fwd_grad_norm": 1.5235628366088787,
+      "early50_rev_grad_norm": 1.4747416107313671,
+      "curve": [
+        {
+          "step": 1.0,
+          "eval_ce": 2.5036691044224426,
+          "eval_acc": 0.2734375
+        },
+        {
+          "step": 50.0,
+          "eval_ce": 1.405977168586105,
+          "eval_acc": 0.251953125
+        },
+        {
+          "step": 100.0,
+          "eval_ce": 1.427079644287005,
+          "eval_acc": 0.27734375
+        },
+        {
+          "step": 150.0,
+          "eval_ce": 1.4012759560719132,
+          "eval_acc": 0.255859375
+        },
+        {
+          "step": 200.0,
+          "eval_ce": 1.4199143417645246,
+          "eval_acc": 0.240234375
+        },
+        {
+          "step": 250.0,
+          "eval_ce": 0.8064372337903478,
+          "eval_acc": 0.720703125
+        },
+        {
+          "step": 300.0,
+          "eval_ce": 0.0019095208544968045,
+          "eval_acc": 1.0
+        }
+      ]
+    },
+    "matched_grad_norm_ratio_fwd_over_rev": 1.1960016738789552,
+    "subchecks": {
+      "left_acc_ok": true,
+      "left_ce_ok": true,
+      "right_acc_ok": true,
+      "right_ce_ok": true,
+      "grad_ratio_ok": true,
+      "left_no_fwd_drops_to_chance": true,
+      "left_no_rev_intact": false,
+      "right_no_rev_drops_to_chance": true,
+      "right_no_fwd_intact": true
+    }
+  }
+}

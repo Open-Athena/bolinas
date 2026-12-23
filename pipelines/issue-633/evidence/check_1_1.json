@@ -1,0 +1,44 @@
+{
+  "check_id": "1.1",
+  "title": "Loss at initialization",
+  "passed": true,
+  "summary": "d384=4.2401, d1024=4.3074, abs_diff=0.0674 (theory=4.2839), finite=True",
+  "thresholds": {
+    "ce_min": 4.15,
+    "ce_max": 4.42,
+    "width_diff_max": 0.1,
+    "theoretical_ce": 4.2838830833596715
+  },
+  "metrics": {
+    "by_width": {
+      "384": {
+        "hidden_size": 384,
+        "num_layers": 4,
+        "initializer_range": 0.025515518153991442,
+        "masked_ce": 4.2400773034665225,
+        "masked_acc": 0.017503500700140028,
+        "masked_tokens": 9998,
+        "logit_var": 0.25055110454559326,
+        "logit_max_abs": 2.6875,
+        "finite": true,
+        "nan_count": 0,
+        "inf_count": 0
+      },
+      "1024": {
+        "hidden_size": 1024,
+        "num_layers": 11,
+        "initializer_range": 0.015625,
+        "masked_ce": 4.307432425215283,
+        "masked_acc": 0.012102420484096819,
+        "masked_tokens": 9998,
+        "logit_var": 0.25199827551841736,
+        "logit_max_abs": 2.578125,
+        "finite": true,
+        "nan_count": 0,
+        "inf_count": 0
+      }
+    },
+    "width_abs_diff": 0.06735512174876046,
+    "all_finite": true
+  }
+}

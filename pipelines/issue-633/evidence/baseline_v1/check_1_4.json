@@ -1,0 +1,113 @@
+{
+  "check_id": "1.4",
+  "title": "Backprop isolation & param liveness",
+  "passed": true,
+  "summary": "iso_unpad=0.0e+00, iso_pad=0.0e+00, muonh_live=103/103 (exp=3072/3072), adamh_live=103/103 (exp=3072/3072)",
+  "thresholds": {
+    "cross_example_grad_max": 0.0,
+    "liveness_steps": 5,
+    "required_live_fraction": 1.0
+  },
+  "metrics": {
+    "isolation_unpadded": {
+      "mode": "packed_unpadded",
+      "lengths": [
+        512,
+        512,
+        512,
+        512
+      ],
+      "max_cross_example_abs_grad": 0.0,
+      "per_sample": [
+        {
+          "target_b": 0.0,
+          "self_max_abs_grad": 0.003047347767278552,
+          "other_max_abs_grad": 0.0,
+          "grad_finite": 1.0
+        },
+        {
+          "target_b": 1.0,
+          "self_max_abs_grad": 0.002969469642266631,
+          "other_max_abs_grad": 0.0,
+          "grad_finite": 1.0
+        },
+        {
+          "target_b": 2.0,
+          "self_max_abs_grad": 0.0029647492337971926,
+          "other_max_abs_grad": 0.0,
+          "grad_finite": 1.0
+        },
+        {
+          "target_b": 3.0,
+          "self_max_abs_grad": 0.002967917826026678,
+          "other_max_abs_grad": 0.0,
+          "grad_finite": 1.0
+        }
+      ],
+      "passed": true
+    },
+    "isolation_right_padded": {
+      "mode": "right_padded",
+      "lengths": [
+        192,
+        320,
+        512,
+        256
+      ],
+      "max_cross_example_abs_grad": 0.0,
+      "per_sample": [
+        {
+          "target_b": 0.0,
+          "self_max_abs_grad": 0.007341963704675436,
+          "other_max_abs_grad": 0.0,
+          "grad_finite": 1.0
+        },
+        {
+          "target_b": 1.0,
+          "self_max_abs_grad": 0.00498757790774107,
+          "other_max_abs_grad": 0.0,
+          "grad_finite": 1.0
+        },
+        {
+          "target_b": 2.0,
+          "self_max_abs_grad": 0.0027707507833838463,
+          "other_max_abs_grad": 0.0,
+          "grad_finite": 1.0
+        },
+        {
+          "target_b": 3.0,
+          "self_max_abs_grad": 0.005808799061924219,
+          "other_max_abs_grad": 0.0,
+          "grad_finite": 1.0
+        }
+      ],
+      "passed": true
+    },
+    "liveness_muonh": {
+      "optimizer": "muonh",
+      "steps": 5,
+      "total_trainable_tensors": 103,
+      "live_grad_tensors": 103,
+      "dead_grad_tensors": [],
+      "unchanged_tensors": [],
+      "nonfinite_grad_tensors": [],
+      "total_expert_slices": 3072,
+      "live_expert_slices": 3072,
+      "dead_expert_slices": 0,
+      "passed": true
+    },
+    "liveness_adamh": {
+      "optimizer": "adamh",
+      "steps": 5,
+      "total_trainable_tensors": 103,
+      "live_grad_tensors": 103,
+      "dead_grad_tensors": [],
+      "unchanged_tensors": [],
+      "nonfinite_grad_tensors": [],
+      "total_expert_slices": 3072,
+      "live_expert_slices": 3072,
+      "dead_expert_slices": 0,
+      "passed": true
+    }
+  }
+}

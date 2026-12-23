@@ -1,0 +1,43 @@
+{
+  "check_id": "1.2",
+  "title": "Input-independent & i.i.d. noise floor",
+  "passed": true,
+  "summary": "const=1.4221 (H=1.3862); iid_mask=1.3913, iid_nonmask=1.0824, iid_all=1.3295",
+  "thresholds": {
+    "const_margin_below_h": 0.005,
+    "iid_mask_ce_min": 1.381,
+    "iid_nonmask_ce_min": 1.068,
+    "iid_all_ce_min": 1.319
+  },
+  "metrics": {
+    "constant_input": {
+      "eval_ce": 1.4220576906096267,
+      "h_unigram_nats": 1.3861568475608086,
+      "margin_vs_h": 0.03590084304881813,
+      "eval_masked_tokens": 157463,
+      "label_distribution": {
+        "5": 0.25496783371331677,
+        "6": 0.24342861497621662,
+        "7": 0.24189174599747243,
+        "8": 0.2596800518216978,
+        "9": 3.1753491296368035e-05
+      },
+      "train_loss_start": 3.9815382957458496,
+      "train_loss_final": 1.4021505117416382,
+      "passed": true
+    },
+    "iid_uniform": {
+      "eval_mask_ce": 1.3912939542616551,
+      "eval_mask_tokens": 125785,
+      "eval_nonmask_ce": 1.0823658601517046,
+      "eval_nonmask_tokens": 31436,
+      "eval_all_ce": 1.3295244478570374,
+      "eval_all_tokens": 157221,
+      "train_loss_start": 4.278365612030029,
+      "train_loss_final": 1.3257005214691162,
+      "passed_mask": true,
+      "passed_nonmask": true,
+      "passed_all": true
+    }
+  }
+}

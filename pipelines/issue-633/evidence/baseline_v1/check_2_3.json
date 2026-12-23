@@ -1,0 +1,134 @@
+{
+  "check_id": "2.3",
+  "title": "Real-DNA directional ablation",
+  "passed": true,
+  "summary": "full=1.2335, no_fwd=1.2940 (+0.0605), no_rev=1.2955 (+0.0619), abs_diff=0.0015",
+  "thresholds": {
+    "degradation_min_nats": 0.05,
+    "asymmetry_max_nats": 0.02
+  },
+  "metrics": {
+    "full": {
+      "phase1_loss": 1.233532997025796,
+      "phase1_loss_unweighted": 1.2228415074662602,
+      "macro_loss": 1.2258494907983306,
+      "macro_loss_unweighted": 1.2224371297071244,
+      "per_stratum_loss": {
+        "eukaryotic_genic_windows": 1.2518581653812826,
+        "gtdb_v220_imgpr": 1.2096214401290601,
+        "imgvr_untagged": 1.22788705004046,
+        "metagenomes": 1.2182174867163191,
+        "mrna": 1.244120203285062,
+        "mrna_splice_promoter": 1.2451222881483621,
+        "ncrna": 1.227653911735874,
+        "organelle": 1.2065640653123537,
+        "promoters": 1.2016008064362016
+      },
+      "per_stratum_loss_unweighted": {
+        "eukaryotic_genic_windows": 1.221146915560427,
+        "gtdb_v220_imgpr": 1.2096214401290601,
+        "imgvr_untagged": 1.22788705004046,
+        "metagenomes": 1.2182174867163191,
+        "mrna": 1.244120203285062,
+        "mrna_splice_promoter": 1.2451222881483621,
+        "ncrna": 1.227653911735874,
+        "organelle": 1.2065640653123537,
+        "promoters": 1.2016008064362016
+      },
+      "tier_loss": {
+        "novel": 1.2524002732249948,
+        "homologous": 1.2256565221366824
+      },
+      "tier_loss_unweighted": {
+        "novel": 1.2493795772007281,
+        "homologous": 1.220493730824173
+      },
+      "num_windows": 35399,
+      "num_masked_tokens": 18690545,
+      "duration": 68.4434780800002
+    },
+    "no_fwd": {
+      "phase1_loss": 1.2940036212150088,
+      "phase1_loss_unweighted": 1.2846756419230712,
+      "macro_loss": 1.2835471003365342,
+      "macro_loss_unweighted": 1.280569925508075,
+      "per_stratum_loss": {
+        "eukaryotic_genic_windows": 1.3031225734221723,
+        "gtdb_v220_imgpr": 1.2845346623723248,
+        "imgvr_untagged": 1.2901955769670028,
+        "metagenomes": 1.2875246622412864,
+        "mrna": 1.297835307579913,
+        "mrna_splice_promoter": 1.2972070431568352,
+        "ncrna": 1.283138377772149,
+        "organelle": 1.2487735567973062,
+        "promoters": 1.2595921427198187
+      },
+      "per_stratum_loss_unweighted": {
+        "eukaryotic_genic_windows": 1.276327999966039,
+        "gtdb_v220_imgpr": 1.2845346623723248,
+        "imgvr_untagged": 1.2901955769670028,
+        "metagenomes": 1.2875246622412864,
+        "mrna": 1.297835307579913,
+        "mrna_splice_promoter": 1.2972070431568352,
+        "ncrna": 1.283138377772149,
+        "organelle": 1.2487735567973062,
+        "promoters": 1.2595921427198187
+      },
+      "tier_loss": {
+        "novel": 1.3045713606747413,
+        "homologous": 1.2896832502829259
+      },
+      "tier_loss_unweighted": {
+        "novel": 1.3022317303594375,
+        "homologous": 1.284689299696789
+      },
+      "num_windows": 35399,
+      "num_masked_tokens": 18690545,
+      "duration": 68.94461938099994
+    },
+    "no_rev": {
+      "phase1_loss": 1.295465365001261,
+      "phase1_loss_unweighted": 1.286754923501989,
+      "macro_loss": 1.2854635182656022,
+      "macro_loss_unweighted": 1.2826834405698024,
+      "per_stratum_loss": {
+        "eukaryotic_genic_windows": 1.3058460754208125,
+        "gtdb_v220_imgpr": 1.2835346473709477,
+        "imgvr_untagged": 1.2917546213891968,
+        "metagenomes": 1.2877578553426139,
+        "mrna": 1.3017380986427811,
+        "mrna_splice_promoter": 1.2984568652302242,
+        "ncrna": 1.287804954844821,
+        "organelle": 1.2562007468877499,
+        "promoters": 1.2560777992612737
+      },
+      "per_stratum_loss_unweighted": {
+        "eukaryotic_genic_windows": 1.2808253761586135,
+        "gtdb_v220_imgpr": 1.2835346473709477,
+        "imgvr_untagged": 1.2917546213891968,
+        "metagenomes": 1.2877578553426139,
+        "mrna": 1.3017380986427811,
+        "mrna_splice_promoter": 1.2984568652302242,
+        "ncrna": 1.287804954844821,
+        "organelle": 1.2562007468877499,
+        "promoters": 1.2560777992612737
+      },
+      "tier_loss": {
+        "novel": 1.3077373839357476,
+        "homologous": 1.2908166528811467
+      },
+      "tier_loss_unweighted": {
+        "novel": 1.305563300721254,
+        "homologous": 1.2862769571646495
+      },
+      "num_windows": 35399,
+      "num_masked_tokens": 18690545,
+      "duration": 68.72160972900019
+    },
+    "degradation_no_fwd_10_1": 0.060470624189212785,
+    "degradation_no_rev_10_1": 0.061932367975465086,
+    "asymmetry_10_1": 0.0014617437862523008,
+    "degradation_no_fwd_1_1": 0.06183413445681096,
+    "degradation_no_rev_1_1": 0.06391341603572886
+  }
+}

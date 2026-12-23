@@ -1,0 +1,109 @@
+{
+  "check_id": "1.5",
+  "title": "Pre-model batch audit",
+  "passed": true,
+  "summary": "mask=15.00%, 80/10/10=79.98/9.98/10.04%, rc=48.53%, max_stratum_diff=0.02pp, dupes=0",
+  "thresholds": {
+    "mask_rate_target": 0.15,
+    "mask_rate_tol": 0.005,
+    "action_tol": 0.005,
+    "rc_target": 0.5,
+    "rc_tol": 0.05,
+    "stratum_share_tol": 0.02
+  },
+  "metrics": {
+    "train_audit": {
+      "total_samples": 3200,
+      "eligible_tokens": 26206546,
+      "masked_tokens": 3931668,
+      "bad_special_in_labels": 0,
+      "reserved_in_inputs": 0,
+      "reserved_in_labels": 0,
+      "duplicate_stratum_window_keys": 0,
+      "mask_rate": 0.15002618048177735,
+      "action_mask_rate": 0.799772768199146,
+      "action_random_rate_raw": 0.07485016537510289,
+      "action_unchanged_rate_raw": 0.1253770664257511,
+      "action_random_rate_debiased": 0.09979454333897807,
+      "action_unchanged_rate_debiased": 0.10043268846187593,
+      "acgt_fraction_of_masked": 0.999829334521633,
+      "rc_rate": 0.4853125,
+      "stratum_sample_counts": {
+        "eukaryotic_genic_windows": 1114,
+        "gtdb_v220_imgpr": 573,
+        "imgvr_untagged": 95,
+        "metagenomes": 764,
+        "mrna": 287,
+        "mrna_splice_promoter": 286,
+        "ncrna": 64,
+        "organelle": 16,
+        "promoters": 1
+      },
+      "stratum_shares": {
+        "eukaryotic_genic_windows": 0.348125,
+        "gtdb_v220_imgpr": 0.1790625,
+        "imgvr_untagged": 0.0296875,
+        "metagenomes": 0.23875,
+        "mrna": 0.0896875,
+        "mrna_splice_promoter": 0.089375,
+        "ncrna": 0.02,
+        "organelle": 0.005,
+        "promoters": 0.0003125
+      },
+      "stratum_share_diffs": {
+        "eukaryotic_genic_windows": -4.419085882001461e-06,
+        "gtdb_v220_imgpr": -2.2853376857423502e-05,
+        "imgvr_untagged": -0.00016004152733126512,
+        "metagenomes": -3.0301642518770766e-05,
+        "mrna": 0.0001448772881773447,
+        "mrna_splice_promoter": -0.0001676182947517868,
+        "ncrna": 0.00010160656214577152,
+        "organelle": 2.5235346152183494e-05,
+        "promoters": 0.00011351473086598096
+      },
+      "max_stratum_share_abs_diff": 0.0001676182947517868,
+      "per_stratum_lowercase_rate": {
+        "eukaryotic_genic_windows": 0.3225374889544996,
+        "gtdb_v220_imgpr": 0.0,
+        "imgvr_untagged": 0.0,
+        "metagenomes": 0.0,
+        "mrna": 0.0,
+        "mrna_splice_promoter": 0.0,
+        "ncrna": 0.0,
+        "organelle": 0.0,
+        "promoters": 0.0
+      }
+    },
+    "val_audit": {
+      "num_windows": 1771,
+      "bad_special_in_labels": 0,
+      "reserved_in_inputs": 0,
+      "reserved_in_labels": 0,
+      "per_stratum_lowercase_rate": {
+        "eukaryotic_genic_windows": 0.2789577026050701,
+        "gtdb_v220_imgpr": 0.0,
+        "imgvr_untagged": 0.0,
+        "metagenomes": 0.0,
+        "mrna": 0.0,
+        "mrna_splice_promoter": 0.0,
+        "ncrna": 0.0,
+        "organelle": 0.0,
+        "promoters": 0.0
+      }
+    },
+    "subchecks": {
+      "zero_bad_special_labels": true,
+      "zero_reserved_inputs": true,
+      "zero_reserved_labels": true,
+      "zero_duplicates": true,
+      "mask_rate_ok": true,
+      "action_mask_ok": true,
+      "action_random_ok": true,
+      "action_unchanged_ok": true,
+      "rc_rate_ok": true,
+      "stratum_shares_ok": true,
+      "val_zero_bad_special": true,
+      "val_zero_reserved": true
+    }
+  }
+}
