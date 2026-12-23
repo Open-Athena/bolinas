@@ -807,3 +807,497 @@ def test_checkpointed_ep_cp_strided_labels_optimizer_and_qb_step_matches_referen
     sd_dist = torch.load(out_file, weights_only=True)["exported"]
     for key, ref_val in sd_ref.items():
         torch.testing.assert_close(ref_val, sd_dist[key], atol=1e-4, rtol=1e-4)
+
+
+def _decoupled_cp2_ep4_worker(
+    rank: int,
+    port: int,
+    init_state_dict: dict[str, object],
+    input_ids_cpu: object,
+    labels_cpu: object,
+    opt_kind_str: str,
+    ckpt_root: str,
+    out_file: str,
+) -> None:
+    import torch
+    import torch.distributed as dist
+
+    from marin_dna.backends.distributed import ParallelConfig, build_parallel_mesh
+    from marin_dna.backends.engine import (
+        BiMamba2MoeRuntime,
+        apply_fsdp2,
+        export_canonical_state_dict,
+        sync_ep_cp_expert_grads,
+        sync_qb_biases,
+    )
+    from marin_dna.backends.ops import ReferenceBlockOps
+    from marin_dna.models.bimamba_moe.configuration_bimamba_moe import BiMamba2MoeConfig
+    from marin_dna.models.bimamba_moe.modeling_bimamba_moe import BiMamba2MoeForMaskedLM
+    from marin_dna.models.bimamba_moe.spec import BiMamba2MoeSpec
+    from marin_dna.training.checkpointing import (
+        TrainingStateful,
+        load_dcp_checkpoint,
+        read_latest_checkpoint,
+        save_dcp_checkpoint,
+    )
+    from marin_dna.training.optimizers import (
+        HyperballOptimizerConfig,
+        MarinHyperballOptimizer,
+        OptimizerKind,
+    )
+
+    os.environ["MASTER_ADDR"] = "127.0.0.1"
+    os.environ["MASTER_PORT"] = str(port)
+    dist.init_process_group("gloo", rank=rank, world_size=4)
+    try:
+        spec = BiMamba2MoeSpec(
+            vocab_size=64,
+            hidden_size=64,
+            num_hidden_layers=1,
+            num_heads=2,
+            head_dim=64,
+            expand=2,
+            d_state=16,
+            ngroups=1,
+            d_conv=4,
+            chunk_size=8,
+            num_experts=4,
+            num_experts_per_token=2,
+            moe_intermediate_size=64,
+            shared_expert_intermediate_size=64,
+        )
+        mesh = build_parallel_mesh(ParallelConfig(dp=2, cp=2, ep=4), device_type="cpu")
+
+        def build_stack(load_init: bool):
+            torch.manual_seed(999)
+            m = BiMamba2MoeForMaskedLM(BiMamba2MoeConfig.from_spec(spec))
+            if load_init:
+                m.load_state_dict(init_state_dict)  # type: ignore[arg-type]
+            apply_fsdp2(
+                m,
+                mesh,
+                param_dtype=torch.float32,
+                reduce_dtype=torch.float32,
+                activation_checkpointing=True,
+            )
+            rt = BiMamba2MoeRuntime(
+                m,
+                block_ops=ReferenceBlockOps(),
+                parallel_mesh=mesh,
+                activation_checkpointing=True,
+            )
+            opt = MarinHyperballOptimizer(
+                m.named_parameters(),
+                HyperballOptimizerConfig(
+                    kind=OptimizerKind(opt_kind_str), learning_rate=1e-2
+                ),
+                cp_size=2,
+                ep_size=4,
+            )
+            st = TrainingStateful(
+                m, opt, parallel_mesh=mesh, global_num_experts=spec.num_experts
+            )
+            return m, rt, opt, st
+
+        m, rt, opt, st = build_stack(load_init=True)
+        dp_rank = mesh.dp_rank
+        cp_rank = mesh.cp_rank
+        ids = input_ids_cpu[dp_rank : dp_rank + 1, cp_rank * 8 : (cp_rank + 1) * 8]  # type: ignore[index]
+        lbl = labels_cpu[dp_rank : dp_rank + 1, cp_rank * 8 : (cp_rank + 1) * 8]  # type: ignore[index]
+
+        opt.zero_grad()
+        out = rt(ids, labels=lbl)
+        assert out.loss is not None and out.moe_stats is not None
+        out.loss.backward()
+        sync_ep_cp_expert_grads(m, mesh)
+        opt.step()
+        sync_qb_biases(m, out.moe_stats, mesh)
+        st.step = 1
+        save_dcp_checkpoint(st, ckpt_root, git_sha="testsha", rank=rank)
+
+        m_res, _rt_res, _opt_res, st_res = build_stack(load_init=False)
+        commit = read_latest_checkpoint(ckpt_root)
+        assert commit is not None
+        load_dcp_checkpoint(st_res, commit)
+
+        exported = export_canonical_state_dict(m, mesh)
+        exported_resumed = export_canonical_state_dict(m_res, mesh)
+        if rank == 0:
+            torch.save(
+                {"exported": exported, "exported_resumed": exported_resumed}, out_file
+            )
+    finally:
+        dist.destroy_process_group()
+
+
+@pytest.mark.parametrize("opt_kind", ["adamh", "muonh"])
+def test_decoupled_dp2_cp2_ep4_matches_reference_and_dcp_roundtrip(
+    tmp_path: Path, opt_kind: str
+) -> None:
+    """EP > DP (DP=2, CP=2, EP=4) matches single-rank reference across AdamH/MuonH + DCP."""
+    torch = pytest.importorskip("torch")
+    pytest.importorskip("transformers")
+    import torch.multiprocessing as mp
+
+    from marin_dna.backends.engine import BiMamba2MoeRuntime, sync_qb_biases
+    from marin_dna.backends.ops import ReferenceBlockOps
+    from marin_dna.models.bimamba_moe.configuration_bimamba_moe import BiMamba2MoeConfig
+    from marin_dna.models.bimamba_moe.modeling_bimamba_moe import BiMamba2MoeForMaskedLM
+    from marin_dna.models.bimamba_moe.spec import BiMamba2MoeSpec
+    from marin_dna.training.optimizers import (
+        HyperballOptimizerConfig,
+        MarinHyperballOptimizer,
+        OptimizerKind,
+    )
+
+    spec = BiMamba2MoeSpec(
+        vocab_size=64,
+        hidden_size=64,
+        num_hidden_layers=1,
+        num_heads=2,
+        head_dim=64,
+        expand=2,
+        d_state=16,
+        ngroups=1,
+        d_conv=4,
+        chunk_size=8,
+        num_experts=4,
+        num_experts_per_token=2,
+        moe_intermediate_size=64,
+        shared_expert_intermediate_size=64,
+    )
+    torch.manual_seed(83)
+    model_ref = BiMamba2MoeForMaskedLM(BiMamba2MoeConfig.from_spec(spec))
+    init_sd = {k: v.detach().clone() for k, v in model_ref.state_dict().items()}
+    input_ids = torch.randint(5, 10, (2, 16))
+    labels = torch.randint(5, 10, (2, 16))
+    labels[0, 3:] = -100
+    labels[1, :5] = -100
+
+    rt_ref = BiMamba2MoeRuntime(model_ref, block_ops=ReferenceBlockOps())
+    opt_ref = MarinHyperballOptimizer(
+        model_ref.named_parameters(),
+        HyperballOptimizerConfig(kind=OptimizerKind(opt_kind), learning_rate=1e-2),
+    )
+    opt_ref.zero_grad()
+    out_ref = rt_ref(input_ids, labels=labels)
+    assert out_ref.loss is not None and out_ref.moe_stats is not None
+    out_ref.loss.backward()
+    opt_ref.step()
+    sync_qb_biases(model_ref, out_ref.moe_stats, None)
+    sd_ref = model_ref.state_dict()
+
+    out_file = str(tmp_path / f"decoupled_cp2_ep4_{opt_kind}.pt")
+    ckpt_root = str(tmp_path / f"ckpt_cp2_ep4_{opt_kind}")
+    mp.spawn(
+        _decoupled_cp2_ep4_worker,
+        args=(
+            _free_tcp_port(),
+            init_sd,
+            input_ids,
+            labels,
+            opt_kind,
+            ckpt_root,
+            out_file,
+        ),
+        nprocs=4,
+        join=True,
+    )
+    res = torch.load(out_file, weights_only=True)
+    for key, ref_val in sd_ref.items():
+        torch.testing.assert_close(ref_val, res["exported"][key], atol=1e-4, rtol=1e-4)
+        torch.testing.assert_close(
+            res["exported"][key], res["exported_resumed"][key], atol=0.0, rtol=0.0
+        )
+
+
+def test_cuda_radix_qb_matches_cpu_exact_including_ties_signed_zero_int_valid_and_nan() -> (
+    None
+):
+    torch = pytest.importorskip("torch")
+    if not torch.cuda.is_available():
+        pytest.skip("CUDA required for Triton radix QB kernel test")
+
+    from marin_dna.backends.distributed import exact_global_qb_beta
+
+    device = torch.device("cuda")
+    torch.manual_seed(123)
+    scores = torch.randn(3, 1024, 64, dtype=torch.float32)
+    scores[0, :200, 0] = -0.0
+    scores[0, 200:400, 0] = 0.0
+    scores[1, :50, 1] = -1e-20
+    scores[1, 50:100, 1] = 1e-20
+    scores[2, :, 2] = 0.25  # exact all-tie column
+    # Non-boolean truthy int valid_local must behave identically to valid_local.bool().
+    valid_int = torch.zeros(1024, dtype=torch.int32)
+    valid_int[::2] = 2
+    valid_int[1::6] = 5
+
+    beta_cpu = exact_global_qb_beta(
+        scores, valid_int, num_experts_per_token=4, num_experts=64, group=None
+    )
+    beta_cuda = exact_global_qb_beta(
+        scores.to(device),
+        valid_int.to(device),
+        num_experts_per_token=4,
+        num_experts=64,
+        group=None,
+    ).cpu()
+    torch.testing.assert_close(beta_cuda, beta_cpu, atol=0.0, rtol=0.0)
+
+    # All-invalid mask returns exact zeros.
+    beta_zero = exact_global_qb_beta(
+        scores[:1, :32, :8].to(device),
+        torch.zeros(32, dtype=torch.bool, device=device),
+        num_experts_per_token=2,
+        num_experts=8,
+        group=None,
+    ).cpu()
+    torch.testing.assert_close(beta_zero, torch.zeros(1, 8), atol=0.0, rtol=0.0)
+
+    # Non-finite values on valid tokens fail closed.
+    bad_scores = scores[:1, :64, :16].clone().to(device)
+    bad_scores[0, 4, 3] = float("nan")
+    with pytest.raises(ValueError, match="Non-finite"):
+        exact_global_qb_beta(
+            bad_scores,
+            torch.ones(64, dtype=torch.bool, device=device),
+            num_experts_per_token=4,
+            num_experts=16,
+            group=None,
+        )
+
+
+@pytest.mark.parametrize("d_conv", [3, 4])
+@pytest.mark.parametrize("use_bias", [False, True])
+@pytest.mark.parametrize("use_halo", [False, True])
+@pytest.mark.parametrize("dtype_name", ["float32", "bfloat16"])
+def test_triton_causal_conv1d_silu_and_swiglu_match_reference_fwd_and_bwd(
+    d_conv: int, use_bias: bool, use_halo: bool, dtype_name: str
+) -> None:
+    torch = pytest.importorskip("torch")
+    if not torch.cuda.is_available():
+        pytest.skip("CUDA required for Triton causal_conv1d_silu and SwiGLU tests")
+
+    from marin_dna.backends._triton_conv1d import (
+        triton_causal_conv1d_silu,
+        triton_swiglu,
+    )
+    from marin_dna.backends.ops import _causal_conv1d_impl
+
+    device = torch.device("cuda")
+    dtype = torch.float32 if dtype_name == "float32" else torch.bfloat16
+    tol = 1e-4 if dtype == torch.float32 else 2e-2
+    grad_w_tol = 1e-3 if dtype == torch.float32 else 5e-2
+
+    torch.manual_seed(77)
+    # Non-power-of-2 sequence and channel dimensions exercise boundary masks.
+    batch, seq_len, channels = 2, 137, 195
+    x_in = torch.randn(batch, seq_len, channels, device=device, dtype=dtype)
+    w_in = torch.randn(channels, 1, d_conv, device=device, dtype=dtype) * 0.5
+    b_in = torch.randn(channels, device=device, dtype=dtype) * 0.5 if use_bias else None
+    h_in = (
+        torch.randn(batch, d_conv - 1, channels, device=device, dtype=dtype)
+        if use_halo
+        else None
+    )
+
+    # Compare against exact FP32 mathematical oracle on identical input values so BF16
+    # Triton FP32-internal accumulation is not penalized against BF16 conv1d truncation.
+    x_ref = x_in.float().detach().requires_grad_(True)
+    w_ref = w_in.float().detach().requires_grad_(True)
+    b_ref = b_in.float().detach().requires_grad_(True) if b_in is not None else None
+    h_ref = h_in.float().detach().requires_grad_(True) if h_in is not None else None
+
+    x_tri = x_in.detach().clone().requires_grad_(True)
+    w_tri = w_in.detach().clone().requires_grad_(True)
+    b_tri = b_in.detach().clone().requires_grad_(True) if b_in is not None else None
+    h_tri = h_in.detach().clone().requires_grad_(True) if h_in is not None else None
+    dout = torch.randn(batch, seq_len, channels, device=device, dtype=dtype)
+
+    y_ref = _causal_conv1d_impl(x_ref, w_ref, b_ref, d_conv, h_ref)
+    y_tri = triton_causal_conv1d_silu(x_tri, w_tri, b_tri, d_conv=d_conv, halo=h_tri)
+    torch.testing.assert_close(y_tri.float(), y_ref, atol=tol, rtol=tol)
+
+    y_ref.backward(dout.float())
+    y_tri.backward(dout)
+    assert x_tri.grad is not None and x_ref.grad is not None
+    assert w_tri.grad is not None and w_ref.grad is not None
+    torch.testing.assert_close(x_tri.grad.float(), x_ref.grad, atol=tol, rtol=tol)
+    torch.testing.assert_close(
+        w_tri.grad.float(), w_ref.grad, atol=grad_w_tol, rtol=grad_w_tol
+    )
+    if b_ref is not None and b_tri is not None:
+        assert b_tri.grad is not None and b_ref.grad is not None
+        torch.testing.assert_close(
+            b_tri.grad.float(), b_ref.grad, atol=grad_w_tol, rtol=grad_w_tol
+        )
+    if h_ref is not None and h_tri is not None:
+        assert h_tri.grad is not None and h_ref.grad is not None
+        torch.testing.assert_close(h_tri.grad.float(), h_ref.grad, atol=tol, rtol=tol)
+
+    if d_conv == 4 and not use_bias and not use_halo:
+        g_r = torch.randn(137, 195, device=device, dtype=dtype, requires_grad=True)
+        u_r = torch.randn(137, 195, device=device, dtype=dtype, requires_grad=True)
+        g_t = g_r.detach().clone().requires_grad_(True)
+        u_t = u_r.detach().clone().requires_grad_(True)
+        do_s = torch.randn(137, 195, device=device, dtype=dtype)
+        y_sr = torch.nn.functional.silu(g_r) * u_r
+        y_st = triton_swiglu(g_t, u_t)
+        torch.testing.assert_close(y_st, y_sr, atol=tol, rtol=tol)
+        y_sr.backward(do_s)
+        y_st.backward(do_s)
+        assert g_t.grad is not None and g_r.grad is not None
+        assert u_t.grad is not None and u_r.grad is not None
+        torch.testing.assert_close(g_t.grad, g_r.grad, atol=tol, rtol=tol)
+        torch.testing.assert_close(u_t.grad, u_r.grad, atol=tol, rtol=tol)
+
+
+def test_triton_moe_grouped_mm_and_unpermute_cover_topk_empty_and_none_weights() -> (
+    None
+):
+    torch = pytest.importorskip("torch")
+    if not torch.cuda.is_available():
+        pytest.skip("CUDA required for Triton MoE grouped_mm and unpermute tests")
+
+    from marin_dna.backends._triton_moe import (
+        triton_ep_block_permute,
+        triton_moe_weighted_unpermute,
+    )
+    from marin_dna.backends.ops import _routed_moe_grouped_mm, _routed_moe_reference
+
+    device = torch.device("cuda")
+    num_experts, hidden_size, inter_size = 8, 128, 64
+
+    # 1. Empty token batch (num_tokens == 0) returns exact empty zero tensor.
+    empty_x = torch.empty((0, hidden_size), device=device, dtype=torch.bfloat16)
+    empty_sel = torch.empty((0, 2), device=device, dtype=torch.int64)
+    empty_w = torch.empty((0, 2), device=device, dtype=torch.bfloat16)
+    w_scale = hidden_size**-0.5
+    g_p = (
+        torch.randn(
+            num_experts, inter_size, hidden_size, device=device, dtype=torch.bfloat16
+        )
+        * w_scale
+    )
+    u_p = (
+        torch.randn(
+            num_experts, inter_size, hidden_size, device=device, dtype=torch.bfloat16
+        )
+        * w_scale
+    )
+    d_p = (
+        torch.randn(
+            num_experts, hidden_size, inter_size, device=device, dtype=torch.bfloat16
+        )
+        * w_scale
+    )
+    empty_out = _routed_moe_grouped_mm(
+        empty_x, empty_sel, empty_w, g_p, u_p, d_p, num_local_experts=num_experts
+    )
+    assert empty_out.shape == (0, hidden_size)
+
+    # 2. top_k == 1, top_k == 2 with combine_weights=None (must sum all top_k experts!), and top_k == 4.
+    for top_k, use_weights in ((1, False), (2, False), (4, True)):
+        torch.manual_seed(200 + top_k)
+        num_tokens = 64
+        x_ref = torch.randn(
+            num_tokens,
+            hidden_size,
+            device=device,
+            dtype=torch.bfloat16,
+            requires_grad=True,
+        )
+        sel = torch.randint(0, num_experts, (num_tokens, top_k), device=device)
+        w_ref = (
+            torch.rand(
+                num_tokens,
+                top_k,
+                device=device,
+                dtype=torch.bfloat16,
+                requires_grad=True,
+            )
+            if use_weights
+            else None
+        )
+        x_opt = x_ref.detach().clone().requires_grad_(True)
+        w_opt = (
+            w_ref.detach().clone().requires_grad_(True) if w_ref is not None else None
+        )
+        g_r = g_p.detach().clone().requires_grad_(True)
+        u_r = u_p.detach().clone().requires_grad_(True)
+        d_r = d_p.detach().clone().requires_grad_(True)
+        g_o = g_p.detach().clone().requires_grad_(True)
+        u_o = u_p.detach().clone().requires_grad_(True)
+        d_o = d_p.detach().clone().requires_grad_(True)
+        dout = torch.randn(num_tokens, hidden_size, device=device, dtype=torch.bfloat16)
+
+        y_ref = _routed_moe_reference(
+            x_ref, sel, w_ref, g_r, u_r, d_r, num_local_experts=num_experts
+        )
+        y_opt = _routed_moe_grouped_mm(
+            x_opt, sel, w_opt, g_o, u_o, d_o, num_local_experts=num_experts
+        )
+        torch.testing.assert_close(y_opt, y_ref, atol=5e-2, rtol=5e-2)
+        y_ref.backward(dout)
+        y_opt.backward(dout)
+        assert x_opt.grad is not None and x_ref.grad is not None
+        torch.testing.assert_close(x_opt.grad, x_ref.grad, atol=5e-2, rtol=5e-2)
+
+    # 3. Direct triton_moe_weighted_unpermute + triton_ep_block_permute round-trip parity.
+    torch.manual_seed(305)
+    n_tok, tk, d_h = 128, 4, 256
+    perm = torch.randperm(n_tok * tk, device=device)
+    src_r = torch.randn(
+        n_tok * tk, d_h, device=device, dtype=torch.bfloat16, requires_grad=True
+    )
+    wt_r = torch.randn(
+        n_tok, tk, device=device, dtype=torch.bfloat16, requires_grad=True
+    )
+    src_t = src_r.detach().clone().requires_grad_(True)
+    wt_t = wt_r.detach().clone().requires_grad_(True)
+    do = torch.randn(n_tok, d_h, device=device, dtype=torch.bfloat16)
+
+    sorted_toks = torch.div(perm, tk, rounding_mode="floor")
+    out_r = torch.zeros(n_tok, d_h, device=device, dtype=torch.float32)
+    out_r.index_add_(
+        0, sorted_toks, src_r.float() * wt_r.float().reshape(-1)[perm].unsqueeze(-1)
+    )
+    out_r_bf16 = out_r.to(torch.bfloat16)
+    out_t = triton_moe_weighted_unpermute(src_t, perm, wt_t)
+    torch.testing.assert_close(out_t, out_r_bf16, atol=2e-2, rtol=2e-2)
+    out_r_bf16.backward(do)
+    out_t.backward(do)
+    assert src_t.grad is not None and src_r.grad is not None
+    assert wt_t.grad is not None and wt_r.grad is not None
+    torch.testing.assert_close(src_t.grad, src_r.grad, atol=2e-2, rtol=2e-2)
+    torch.testing.assert_close(wt_t.grad, wt_r.grad, atol=5e-2, rtol=2e-2)
+
+    ec = torch.randint(0, 16, (4, 8), dtype=torch.int32, device=device)
+    total_ep = int(ec.sum().item())
+    c_flat = ec.reshape(-1)
+    s_offs = torch.cumsum(c_flat, dim=0, dtype=torch.int32) - c_flat
+    c_tr = ec.t().contiguous().reshape(-1)
+    d_offs = (
+        (torch.cumsum(c_tr, dim=0, dtype=torch.int32) - c_tr)
+        .view(8, 4)
+        .t()
+        .contiguous()
+        .reshape(-1)
+    )
+    ep_x = torch.randn(
+        total_ep, 128, device=device, dtype=torch.bfloat16, requires_grad=True
+    )
+    ep_max = int(ec.max().item())
+    ep_back = triton_ep_block_permute(
+        triton_ep_block_permute(ep_x, c_flat, s_offs, d_offs, ep_max),
+        c_flat,
+        d_offs,
+        s_offs,
+        ep_max,
+    )
+    torch.testing.assert_close(ep_back, ep_x, atol=0.0, rtol=0.0)
+    do_ep = torch.randn_like(ep_x)
+    ep_back.backward(do_ep)
+    assert ep_x.grad is not None
+    torch.testing.assert_close(ep_x.grad, do_ep, atol=0.0, rtol=0.0)
