@@ -19,33 +19,62 @@ def _free_tcp_port() -> int:
         return int(sock.getsockname()[1])
 
 
-def _write_synthetic_parquet_dataset(root: Path) -> Path:
+def _write_synthetic_parquet_dataset(root: Path, *, window_size: int = 32) -> Path:
     data_dir = root / "data" / "stratum=synthetic"
     data_dir.mkdir(parents=True, exist_ok=True)
     shard_path = data_dir / "part-00000.parquet"
-    texts = [
-        "ACGTacgt" * 64 + "@" + "TTGGCCAA" * 64,
-        "GGCCaattagc" * 40,
-        "ATGCAATTGGCC" * 80,
-        "ccggaattccgg" * 30,
-    ]
+    patterns = (
+        "ACGTacgt@TTGGCCAA\n",
+        "GGCCaattagcACGT\n",
+        "ATGCAATTGGCCacgt",
+        "ccggaattccggACGT",
+    )
+    texts = [(pat * ((window_size // len(pat)) + 2))[:window_size] for pat in patterns]
+    n_win = len(texts)
+    rel_path = "data/stratum=synthetic/part-00000.parquet"
     table = pa.table(
         {
-            "source_id": pa.array([0, 1, 2, 3], type=pa.uint64()),
+            "window_id": pa.array(list(range(n_win)), type=pa.uint64()),
             "text": pa.array(texts, type=pa.string()),
-            "bp": pa.array([len(t) for t in texts], type=pa.uint64()),
         }
     )
-    pq.write_table(table, shard_path, compression="zstd")
+    pq.write_table(table, shard_path, compression="zstd", row_group_size=2)
+    sz = shard_path.stat().st_size
+    tok = n_win * window_size
     manifest = {
-        "shards": [
+        "dataset": "synthetic-8k",
+        "revision": "rev-test",
+        "output_prefix": str(root),
+        "window_size": window_size,
+        "totals": {
+            "output_shards": 1,
+            "windows": n_win,
+            "exported_tokens": tok,
+            "parquet_bytes": sz,
+        },
+        "strata": [
             {
-                "path": "data/stratum=synthetic/part-00000.parquet",
                 "stratum": "synthetic",
-                "actual_tokens": sum(len(t) + 1 for t in texts),
-                "records": len(texts),
+                "windows": n_win,
+                "input_tokens": tok,
+                "exported_tokens": tok,
+                "output_shards": 1,
+                "parquet_bytes": sz,
             }
-        ]
+        ],
+        "output_shards": [
+            {
+                "stratum": "synthetic",
+                "path": rel_path,
+                "uri": f"{root}/{rel_path}",
+                "windows": n_win,
+                "tokens": tok,
+                "window_id_start": 0,
+                "window_id_end": n_win,
+                "row_groups": 2,
+                "file_size_bytes": sz,
+            }
+        ],
     }
     (root / "manifest.json").write_text(json.dumps(manifest), encoding="utf-8")
     return root
@@ -175,22 +204,46 @@ def _fsdp_dcp_worker(
         dist.destroy_process_group()
 
 
-def test_deterministic_parquet_sampler_is_world_size_and_restart_invariant(
+def test_sequential_parquet_sampler_is_world_size_and_restart_invariant(
     tmp_path: Path,
 ) -> None:
-    from marin_dna.training.data import DeterministicParquetSampler, load_shard_manifest
+    from marin_dna.models.bimamba_moe.tokenization import EOS_TOKEN_ID, MLM_IGNORE_INDEX
+    from marin_dna.training.data import SequentialParquetSampler, load_dataset_manifest
 
-    dataset_root = _write_synthetic_parquet_dataset(tmp_path / "ds")
-    shards, strata = load_shard_manifest(str(dataset_root), require_phase1_strata=False)
-    assert strata == ["synthetic"]
+    dataset_root = _write_synthetic_parquet_dataset(tmp_path / "ds", window_size=64)
+    info = load_dataset_manifest(str(dataset_root), require_phase1_strata=False)
+    assert info.eligible_strata == ("synthetic",)
 
-    sampler_a = DeterministicParquetSampler(
-        shards, seed=42, seq_len=64, steps_per_shard=2
+    sampler_a = SequentialParquetSampler(
+        info.shards,
+        global_batch_size=4,
+        seed=42,
+        seq_len=64,
     )
-    sampler_b = DeterministicParquetSampler(
-        shards, seed=42, seq_len=64, steps_per_shard=2
+    sampler_b = SequentialParquetSampler(
+        info.shards,
+        global_batch_size=4,
+        seed=42,
+        seq_len=64,
     )
 
+    # Single-pass without replacement: step 0 visits window_id 0, 1, 2, 3 exactly once.
+    batch_ep0, _sh0, _st0, asgns0 = sampler_a.sample_batch_with_meta(0, range(4))
+    assert [a.window_id for a in asgns0] == [0, 1, 2, 3]
+    assert [a.epoch for a in asgns0] == [0, 0, 0, 0]
+    # Delimiter '\n' -> <eos> is never masked or scored.
+    assert np.any(batch_ep0.input_ids == EOS_TOKEN_ID)
+    assert np.all(
+        batch_ep0.labels[batch_ep0.input_ids == EOS_TOKEN_ID] == MLM_IGNORE_INDEX
+    )
+
+    # Epoch wrap: step 1 revisits window_id 0, 1, 2, 3 with epoch=1 and fresh masking/RC.
+    batch_ep1, _sh1, _st1, asgns1 = sampler_a.sample_batch_with_meta(1, range(4))
+    assert [a.window_id for a in asgns1] == [0, 1, 2, 3]
+    assert [a.epoch for a in asgns1] == [1, 1, 1, 1]
+    assert not np.array_equal(batch_ep0.labels, batch_ep1.labels)
+
+    # World-size and restart invariance at step 3.
     batch_full = sampler_a.sample_batch(3, range(4))
     batch_r0 = sampler_b.sample_batch(3, range(2))
     batch_r1 = sampler_b.sample_batch(3, range(2, 4))
@@ -215,17 +268,27 @@ def test_deterministic_parquet_sampler_is_world_size_and_restart_invariant(
 
 def test_phase1_manifest_and_schema_validation_fail_closed(tmp_path: Path) -> None:
     from marin_dna.training.data import (
-        load_shard_manifest,
+        load_dataset_manifest,
         validate_phase1_parquet_schema,
     )
 
     ds = _write_synthetic_parquet_dataset(tmp_path / "ds")
-    with pytest.raises(ValueError, match="missing Phase 1 strata"):
-        load_shard_manifest(str(ds), require_phase1_strata=True)
+    with pytest.raises(ValueError, match="missing strata"):
+        load_dataset_manifest(str(ds), require_phase1_strata=True)
 
     bad_schema = pa.schema([pa.field("text", pa.string())])
     with pytest.raises(ValueError, match="missing required column"):
         validate_phase1_parquet_schema(bad_schema, "bad.parquet")
+
+    legacy_schema = pa.schema(
+        [
+            pa.field("source_id", pa.uint64()),
+            pa.field("text", pa.string()),
+            pa.field("bp", pa.uint64()),
+        ]
+    )
+    with pytest.raises(ValueError, match="missing required column 'window_id'"):
+        validate_phase1_parquet_schema(legacy_schema, "legacy.parquet")
 
 
 def test_adamh_and_muonh_preserve_matrix_norms_and_orthogonalize() -> None:
@@ -600,7 +663,7 @@ def test_rigging_storage_path_contract_for_s3_discovery_reading_and_dcp_staging(
     )
     from marin_dna.training.data import (
         PHASE1_STRATA_IDS,
-        DeterministicParquetSampler,
+        SequentialParquetSampler,
         load_dataset_manifest,
     )
     from marin_dna.training.optimizers import (
@@ -613,51 +676,47 @@ def test_rigging_storage_path_contract_for_s3_discovery_reading_and_dcp_staging(
     strata_list = []
     output_shards_list = []
     total_bytes = 0
-    total_bp = 0
-    total_records = 0
+    total_windows = 0
     total_tokens = 0
-    cur_sid = 0
-    for idx, sid in enumerate(sorted(PHASE1_STRATA_IDS)):
+    window_size = 32
+    for sid in sorted(PHASE1_STRATA_IDS):
         s_dir = ds_dir / "data" / f"stratum={sid}"
         s_dir.mkdir(parents=True, exist_ok=True)
         part = s_dir / "part-00000.parquet"
-        texts = [f"{'ACGT' * 20}{'acgt' * 10}" for _ in range(2)]
+        texts = ["ACGTacgt" * 4 for _ in range(2)]
         tbl = pa.table(
             {
-                "source_id": pa.array([cur_sid, cur_sid + 1], type=pa.uint64()),
+                "window_id": pa.array([0, 1], type=pa.uint64()),
                 "text": pa.array(texts, type=pa.string()),
-                "bp": pa.array([len(t) for t in texts], type=pa.uint64()),
             }
         )
         pq.write_table(tbl, part, compression="zstd")
         sz = part.stat().st_size
-        bp = sum(len(t) for t in texts)
-        recs = len(texts)
-        tok = bp + recs
+        wins = len(texts)
+        tok = wins * window_size
         rel_path = f"data/stratum={sid}/part-00000.parquet"
         output_shards_list.append(
             {
                 "stratum": sid,
                 "path": rel_path,
                 "uri": f"s3://bucket/dataset/{rel_path}",
-                "records": recs,
-                "bp": bp,
+                "windows": wins,
                 "tokens": tok,
-                "source_id_start": cur_sid,
-                "source_id_end": cur_sid + recs,
+                "window_id_start": 0,
+                "window_id_end": wins,
+                "row_groups": 1,
                 "file_size_bytes": sz,
             }
         )
-        cur_sid += recs
         total_bytes += sz
-        total_bp += bp
-        total_records += recs
+        total_windows += wins
         total_tokens += tok
         strata_list.append(
             {
                 "stratum": sid,
-                "actual_tokens": tok,
-                "records": recs,
+                "windows": wins,
+                "input_tokens": tok,
+                "exported_tokens": tok,
                 "output_shards": 1,
                 "parquet_bytes": sz,
             }
@@ -668,11 +727,11 @@ def test_rigging_storage_path_contract_for_s3_discovery_reading_and_dcp_staging(
                 "dataset": "custom-phase1",
                 "revision": "rev1",
                 "output_prefix": "s3://bucket/dataset",
+                "window_size": window_size,
                 "totals": {
                     "output_shards": 9,
-                    "records": total_records,
-                    "actual_bp": total_bp,
-                    "actual_tokens": total_tokens,
+                    "windows": total_windows,
+                    "exported_tokens": total_tokens,
                     "parquet_bytes": total_bytes,
                 },
                 "strata": strata_list,
@@ -759,7 +818,7 @@ def test_rigging_storage_path_contract_for_s3_discovery_reading_and_dcp_staging(
 
     manifest = load_dataset_manifest("s3://bucket/dataset", require_phase1_strata=True)
     assert len(manifest.shards) == 9
-    assert manifest.weighting_method == "manifest_per_shard_exact_tokens"
+    assert manifest.weighting_method == "sequential_virtual_time_without_replacement"
     assert manifest.total_parquet_bytes == total_bytes
     assert (
         manifest.manifest_sha256
@@ -768,7 +827,12 @@ def test_rigging_storage_path_contract_for_s3_discovery_reading_and_dcp_staging(
     )
     assert walk_uris == []  # No directory walk fallback when output_shards is present.
 
-    sampler = DeterministicParquetSampler(manifest.shards, seed=42, seq_len=32)
+    sampler = SequentialParquetSampler(
+        manifest.shards,
+        global_batch_size=2,
+        seed=42,
+        seq_len=32,
+    )
     try:
         batch = sampler.sample_batch(0, [0, 1])
         assert batch.input_ids.shape == (2, 32)
@@ -898,12 +962,15 @@ def test_watchdog_terminates_subprocess_even_when_stderr_is_closed() -> None:
 
 
 def test_output_shards_manifest_rejects_bad_prefix_totals_or_pinned_hash(
-    tmp_path: Path,
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    import types
+
     from marin_dna.training.data import (
         PHASE1_STRATA_IDS,
         PINNED_OPENGENOME2_DATASET,
         PINNED_OPENGENOME2_REVISION,
+        PINNED_PHASE1_DATA_PREFIX,
         load_dataset_manifest,
     )
 
@@ -911,7 +978,7 @@ def test_output_shards_manifest_rejects_bad_prefix_totals_or_pinned_hash(
     ds_dir.mkdir(parents=True, exist_ok=True)
     strata_list = []
     output_shards_list = []
-    cur_sid = 0
+    window_size = 32
     for sid in sorted(PHASE1_STRATA_IDS):
         rel = f"data/stratum={sid}/part-00000.parquet"
         output_shards_list.append(
@@ -919,20 +986,20 @@ def test_output_shards_manifest_rejects_bad_prefix_totals_or_pinned_hash(
                 "stratum": sid,
                 "path": rel,
                 "uri": f"s3://example/{rel}",
-                "records": 2,
-                "bp": 100,
-                "tokens": 102,
-                "source_id_start": cur_sid,
-                "source_id_end": cur_sid + 2,
+                "windows": 2,
+                "tokens": 64,
+                "window_id_start": 0,
+                "window_id_end": 2,
+                "row_groups": 1,
                 "file_size_bytes": 500,
             }
         )
-        cur_sid += 2
         strata_list.append(
             {
                 "stratum": sid,
-                "actual_tokens": 102,
-                "records": 2,
+                "windows": 2,
+                "input_tokens": 64,
+                "exported_tokens": 64,
                 "output_shards": 1,
                 "parquet_bytes": 500,
             }
@@ -941,11 +1008,11 @@ def test_output_shards_manifest_rejects_bad_prefix_totals_or_pinned_hash(
         "dataset": "custom-phase1",
         "revision": "rev1",
         "output_prefix": "s3://example",
+        "window_size": window_size,
         "totals": {
             "output_shards": 9,
-            "records": 18,
-            "actual_bp": 900,
-            "actual_tokens": 918,
+            "windows": 18,
+            "exported_tokens": 576,
             "parquet_bytes": 4500,
         },
         "strata": strata_list,
@@ -953,8 +1020,8 @@ def test_output_shards_manifest_rejects_bad_prefix_totals_or_pinned_hash(
     }
     (ds_dir / "manifest.json").write_text(json.dumps(base_manifest), encoding="utf-8")
     loaded = load_dataset_manifest(str(ds_dir), require_phase1_strata=True)
-    assert loaded.weighting_method == "manifest_per_shard_exact_tokens"
-    assert [s.actual_tokens for s in loaded.shards] == [102] * 9
+    assert loaded.weighting_method == "sequential_virtual_time_without_replacement"
+    assert [s.windows for s in loaded.shards] == [2] * 9
 
     bad_uri = json.loads(json.dumps(base_manifest))
     bad_uri["output_shards"][0]["uri"] = (
@@ -964,12 +1031,52 @@ def test_output_shards_manifest_rejects_bad_prefix_totals_or_pinned_hash(
     with pytest.raises(ValueError, match="uri"):
         load_dataset_manifest(str(ds_dir), require_phase1_strata=True)
 
+    bad_wid = json.loads(json.dumps(base_manifest))
+    bad_wid["output_shards"][0]["window_id_start"] = 1
+    bad_wid["output_shards"][0]["window_id_end"] = 3
+    (ds_dir / "manifest.json").write_text(json.dumps(bad_wid), encoding="utf-8")
+    with pytest.raises(ValueError, match="non-contiguous window_id_start"):
+        load_dataset_manifest(str(ds_dir), require_phase1_strata=True)
+
     bad_pinned = json.loads(json.dumps(base_manifest))
     bad_pinned["dataset"] = PINNED_OPENGENOME2_DATASET
     bad_pinned["revision"] = PINNED_OPENGENOME2_REVISION
     (ds_dir / "manifest.json").write_text(json.dumps(bad_pinned), encoding="utf-8")
+    with pytest.raises(ValueError, match="pinned data prefix"):
+        load_dataset_manifest(
+            str(ds_dir), require_phase1_strata=True, require_pinned_export=True
+        )
+
+    # Also verify canonical SHA-256 check fires when prefix, dataset, revision, and
+    # output_prefix match the pinned export.
+    bad_pinned_s3 = json.loads(json.dumps(bad_pinned))
+    bad_pinned_s3["output_prefix"] = PINNED_PHASE1_DATA_PREFIX
+    bad_manifest_json = json.dumps(bad_pinned_s3)
+
+    class _FakeManifestStoragePath:
+        def __init__(self, uri: str) -> None:
+            self._uri = str(uri)
+
+        def exists(self) -> bool:
+            return self._uri == f"{PINNED_PHASE1_DATA_PREFIX}/manifest.json"
+
+        def read_text(self) -> str:
+            return bad_manifest_json
+
+    fake_pkg = types.ModuleType("rigging")
+    fake_fs = types.ModuleType("rigging.filesystem")
+    fake_sp = types.ModuleType("rigging.filesystem.storage_path")
+    fake_sp.StoragePath = _FakeManifestStoragePath  # type: ignore[attr-defined]
+    monkeypatch.setitem(sys.modules, "rigging", fake_pkg)
+    monkeypatch.setitem(sys.modules, "rigging.filesystem", fake_fs)
+    monkeypatch.setitem(sys.modules, "rigging.filesystem.storage_path", fake_sp)
+
     with pytest.raises(ValueError, match="canonical SHA-256 mismatch"):
-        load_dataset_manifest(str(ds_dir), require_phase1_strata=True)
+        load_dataset_manifest(
+            PINNED_PHASE1_DATA_PREFIX,
+            require_phase1_strata=True,
+            require_pinned_export=True,
+        )
 
 
 def test_wandb_metadata_stays_in_config_only_and_metrics_are_prefixed(
@@ -1754,32 +1861,35 @@ def test_prefetching_parquet_loader_is_bitwise_identical_and_tracks_consumed_onl
     tmp_path: Path, use_subprocess: bool
 ) -> None:
     from marin_dna.training.data import (
-        DeterministicParquetSampler,
         PrefetchingParquetLoader,
-        load_shard_manifest,
+        SequentialParquetSampler,
+        load_dataset_manifest,
     )
 
-    dataset_root = _write_synthetic_parquet_dataset(tmp_path / "ds")
-    shards, _strata = load_shard_manifest(
-        str(dataset_root), require_phase1_strata=False
-    )
+    dataset_root = _write_synthetic_parquet_dataset(tmp_path / "ds", window_size=64)
+    info = load_dataset_manifest(str(dataset_root), require_phase1_strata=False)
 
-    ref = DeterministicParquetSampler(shards, seed=42, seq_len=64, steps_per_shard=1)
+    ref = SequentialParquetSampler(
+        info.shards,
+        global_batch_size=3,
+        seed=42,
+        seq_len=64,
+    )
     try:
         with PrefetchingParquetLoader(
-            shards,
+            info.shards,
             start_step=0,
             end_step=8,
+            global_batch_size=3,
             sample_indices=range(3),
             seed=42,
             seq_len=64,
-            steps_per_shard=1,
             num_workers=2,
             prefetch_steps=4,
             use_subprocess=use_subprocess,
         ) as loader:
             for step in range(4):
-                b_ref = ref.sample_batch(step, range(3))
+                b_ref, _sr, _st, a_ref = ref.sample_batch_with_meta(step, range(3))
                 b_pre = loader.next_batch(step)
                 np.testing.assert_array_equal(b_ref.input_ids, b_pre.input_ids)
                 np.testing.assert_array_equal(b_ref.labels, b_pre.labels)
@@ -1788,6 +1898,7 @@ def test_prefetching_parquet_loader_is_bitwise_identical_and_tracks_consumed_onl
                     b_ref.attention_mask, b_pre.attention_mask
                 )
                 np.testing.assert_array_equal(b_ref.is_rc, b_pre.is_rc)
+                assert loader.last_assignments == a_ref
             assert loader.touched_shards == ref.touched_shards
             assert loader.touched_strata == ref.touched_strata
     finally:
@@ -1875,21 +1986,24 @@ def test_prefetching_parquet_loader_propagates_worker_exception_and_cancels_on_c
     from marin_dna.training.data import (
         ParquetShardInfo,
         PrefetchingParquetLoader,
-        load_shard_manifest,
+        load_dataset_manifest,
     )
 
     bad_shard = ParquetShardInfo(
         uri=str(tmp_path / "does_not_exist.parquet"),
         stratum="synthetic",
-        actual_tokens=100,
+        windows=2,
+        tokens=64,
         size_bytes=100,
-        records=1,
+        window_id_start=0,
+        window_id_end=2,
     )
     with (
         PrefetchingParquetLoader(
             [bad_shard],
             start_step=0,
             end_step=4,
+            global_batch_size=1,
             sample_indices=[0],
             seed=42,
             seq_len=32,
@@ -1902,11 +2016,12 @@ def test_prefetching_parquet_loader_propagates_worker_exception_and_cancels_on_c
         bad_loader.next_batch(0)
 
     dataset_root = _write_synthetic_parquet_dataset(tmp_path / "ds")
-    shards, _ = load_shard_manifest(str(dataset_root), require_phase1_strata=False)
+    info = load_dataset_manifest(str(dataset_root), require_phase1_strata=False)
     loader = PrefetchingParquetLoader(
-        shards,
+        info.shards,
         start_step=0,
         end_step=10,
+        global_batch_size=1,
         sample_indices=[0],
         seed=42,
         seq_len=32,
@@ -1926,16 +2041,17 @@ def test_subprocess_prefetch_loader_bounds_unexpected_exit_and_buffered_close(
     import multiprocessing as mp
     import time
 
-    from marin_dna.training.data import PrefetchingParquetLoader, load_shard_manifest
+    from marin_dna.training.data import PrefetchingParquetLoader, load_dataset_manifest
 
     dataset_root = _write_synthetic_parquet_dataset(tmp_path / "ds")
-    shards, _ = load_shard_manifest(str(dataset_root), require_phase1_strata=False)
+    info = load_dataset_manifest(str(dataset_root), require_phase1_strata=False)
 
     # 1. step >= end_step raises IndexError cleanly without hanging on IPC queue.
     with PrefetchingParquetLoader(
-        shards,
+        info.shards,
         start_step=0,
         end_step=2,
+        global_batch_size=1,
         sample_indices=[0],
         seed=42,
         seq_len=32,
@@ -1953,6 +2069,7 @@ def test_subprocess_prefetch_loader_bounds_unexpected_exit_and_buffered_close(
         [],
         start_step=0,
         end_step=4,
+        global_batch_size=1,
         sample_indices=[0],
         seed=42,
         seq_len=32,
@@ -1968,9 +2085,10 @@ def test_subprocess_prefetch_loader_bounds_unexpected_exit_and_buffered_close(
     # 3. Unexpected child process crash (SIGKILL) surfaces RuntimeError promptly.
     before_pids = {p.pid for p in mp.active_children()}
     crash_loader = PrefetchingParquetLoader(
-        shards,
+        info.shards,
         start_step=0,
         end_step=10,
+        global_batch_size=1,
         sample_indices=[0],
         seed=42,
         seq_len=32,
@@ -1994,9 +2112,10 @@ def test_subprocess_prefetch_loader_bounds_unexpected_exit_and_buffered_close(
 
     # 4. Calling close() after partial consumption with full buffer exits promptly.
     buf_loader = PrefetchingParquetLoader(
-        shards,
+        info.shards,
         start_step=0,
         end_step=20,
+        global_batch_size=1,
         sample_indices=[0],
         seed=42,
         seq_len=32,
@@ -3338,8 +3457,8 @@ def test_stability_tripwire_metrics_match_independent_oracles(tmp_path: Path) ->
     from marin_dna.models.bimamba_moe.configuration_bimamba_moe import BiMamba2MoeConfig
     from marin_dna.models.bimamba_moe.modeling_bimamba_moe import BiMamba2MoeForMaskedLM
     from marin_dna.training.data import (
-        DeterministicParquetSampler,
-        load_shard_manifest,
+        SequentialParquetSampler,
+        load_dataset_manifest,
     )
     from marin_dna.training.optimizers import (
         HyperballOptimizerConfig,
@@ -3375,9 +3494,13 @@ def test_stability_tripwire_metrics_match_independent_oracles(tmp_path: Path) ->
     row = json.loads(metrics_path.read_text(encoding="utf-8").splitlines()[0])
 
     # Build an independent reference run on the exact same initial weights and step-0 batch.
-    shards, _ = load_shard_manifest(str(ds), require_phase1_strata=False)
-    sampler = DeterministicParquetSampler(
-        shards, seed=42, seq_len=32, steps_per_shard=64, validate_schema=False
+    info = load_dataset_manifest(str(ds), require_phase1_strata=False)
+    sampler = SequentialParquetSampler(
+        info.shards,
+        global_batch_size=2,
+        seed=42,
+        seq_len=32,
+        validate_schema=False,
     )
     try:
         batch = sampler.sample_batch(0, range(2))
@@ -3900,27 +4023,27 @@ def test_mixed_strata_batching_proportions_replay_and_shared_arrow_cache(
     import types
 
     from marin_dna.training.data import (
-        DeterministicParquetSampler,
         ParquetShardInfo,
         PrefetchingParquetLoader,
+        SequentialParquetSampler,
     )
 
-    # 3 strata with skewed token weights (60% / 30% / 10%) and distinct DNA signatures.
+    # 3 strata with skewed window counts (6 / 3 / 1 -> exact 60% / 30% / 10%)
+    # and distinct DNA signatures so all strata finish epoch 0 simultaneously!
     s3_root = tmp_path / "fake_s3"
     specs = [
-        ("stratum_a", 600_000, "AAAA" * 32),
-        ("stratum_b", 300_000, "CCCC" * 32),
-        ("stratum_c", 100_000, "GGGG" * 32),
+        ("stratum_a", 6, "AAAA" * 8),
+        ("stratum_b", 3, "CCCC" * 8),
+        ("stratum_c", 1, "GGGG" * 8),
     ]
     shards: list[ParquetShardInfo] = []
-    for name, tok_weight, seq in specs:
+    for name, n_win, seq in specs:
         p = s3_root / "ds" / f"stratum={name}" / "part-00000.parquet"
         p.parent.mkdir(parents=True, exist_ok=True)
         tbl = pa.table(
             {
-                "source_id": pa.array([0, 1], type=pa.uint64()),
-                "text": pa.array([seq, seq], type=pa.string()),
-                "bp": pa.array([len(seq), len(seq)], type=pa.uint64()),
+                "window_id": pa.array(list(range(n_win)), type=pa.uint64()),
+                "text": pa.array([seq] * n_win, type=pa.string()),
             }
         )
         pq.write_table(tbl, p, compression="zstd")
@@ -3928,9 +4051,11 @@ def test_mixed_strata_batching_proportions_replay_and_shared_arrow_cache(
             ParquetShardInfo(
                 uri=f"s3://bucket/ds/stratum={name}/part-00000.parquet",
                 stratum=name,
-                actual_tokens=tok_weight,
+                windows=n_win,
+                tokens=n_win * len(seq),
                 size_bytes=p.stat().st_size,
-                records=2,
+                window_id_start=0,
+                window_id_end=n_win,
             )
         )
 
@@ -3957,22 +4082,52 @@ def test_mixed_strata_batching_proportions_replay_and_shared_arrow_cache(
     monkeypatch.setitem(sys.modules, "rigging.filesystem.storage_path", fake_sp)
 
     cache_dir = tmp_path / "shared_rg_cache"
-    sampler1 = DeterministicParquetSampler(
-        shards, seed=42, seq_len=32, steps_per_shard=16, local_cache_dir=cache_dir
+    sampler1 = SequentialParquetSampler(
+        shards,
+        global_batch_size=16,
+        seed=42,
+        seq_len=32,
+        local_cache_dir=cache_dir,
     )
     try:
-        # Single step mixes multiple strata across samples.
-        _batch0, _sh, step0_strata = sampler1.sample_batch_with_meta(0, range(32))
-        assert len(step0_strata) >= 2
+        # Single step mixes all 3 strata across samples.
+        _batch0, _sh, step0_strata, _asgns0 = sampler1.sample_batch_with_meta(
+            0, range(16)
+        )
+        assert step0_strata == ("stratum_a", "stratum_b", "stratum_c")
 
-        # Empirical proportions across 2,000 samples match 60/30/10 shares closely.
-        counts = {"stratum_a": 0, "stratum_b": 0, "stratum_c": 0}
-        for step in range(25):
-            for s_idx in range(80):
-                counts[sampler1._stratum_for_sample(step, s_idx)] += 1
-        assert counts["stratum_a"] / 2000.0 == pytest.approx(0.60, abs=0.03)
-        assert counts["stratum_b"] / 2000.0 == pytest.approx(0.30, abs=0.03)
-        assert counts["stratum_c"] / 2000.0 == pytest.approx(0.10, abs=0.03)
+        # After exactly sum(W_s) = 10 slots, every stratum finishes epoch 0 simultaneously!
+        first_epoch_slots = sampler1.scheduler.assignments_range(0, 10)
+        assert [
+            sum(1 for s, _w, _e in first_epoch_slots if s == name)
+            for name, _n_win, _seq in specs
+        ] == [6, 3, 1]
+        assert all(ep == 0 for _s, _w, ep in first_epoch_slots)
+
+        # Prefix counts match 60/30/10 with < 1 window discrepancy, and per-stratum
+        # window_ids run strictly 0, 1, ..., W_s - 1 before wrapping to epoch 1.
+        seq_slots = sampler1.scheduler.assignments_range(0, 2000)
+        counts: dict[str, int] = {"stratum_a": 0, "stratum_b": 0, "stratum_c": 0}
+        seen_by_stratum: dict[str, list[tuple[int, int]]] = {
+            "stratum_a": [],
+            "stratum_b": [],
+            "stratum_c": [],
+        }
+        for sid, wid, ep in seq_slots:
+            counts[sid] += 1
+            seen_by_stratum[sid].append((ep, wid))
+        assert abs(counts["stratum_a"] - 1200) <= 1
+        assert abs(counts["stratum_b"] - 600) <= 1
+        assert abs(counts["stratum_c"] - 200) <= 1
+
+        for name, n_win, _seq in specs:
+            for pos, (ep, wid) in enumerate(seen_by_stratum[name]):
+                assert ep == pos // n_win
+                assert wid == pos % n_win
+
+        # Direct seek (assignment_at) matches sequential heap popping bitwise.
+        for probe in (0, 1, 7, 15, 199, 1000, 1999):
+            assert sampler1.scheduler.assignment_at(probe) == seq_slots[probe]
 
         # World-size invariance on mixed-strata batches.
         b_full = sampler1.sample_batch(0, range(16))
@@ -3990,15 +4145,15 @@ def test_mixed_strata_batching_proportions_replay_and_shared_arrow_cache(
     opens_after_first = dict(open_counts)
     assert len(list(cache_dir.glob("*.arrow"))) == len(step0_strata)
 
-    # A second independent sampler/loader sharing cache_dir performs ZERO additional S3 opens!
+    # A second independent loader sharing cache_dir performs ZERO additional S3 opens!
     with PrefetchingParquetLoader(
         shards,
         start_step=0,
         end_step=4,
+        global_batch_size=16,
         sample_indices=range(16),
         seed=42,
         seq_len=32,
-        steps_per_shard=16,
         num_workers=2,
         prefetch_steps=3,
         local_cache_dir=cache_dir,
@@ -4008,6 +4163,173 @@ def test_mixed_strata_batching_proportions_replay_and_shared_arrow_cache(
         np.testing.assert_array_equal(b_cached.input_ids, b_full.input_ids)
         np.testing.assert_array_equal(b_cached.labels, b_full.labels)
     assert open_counts == opens_after_first
+
+    # Explicit uniform stratum weights (1/3 each) cycle cleanly across all 3 strata.
+    uniform_sampler = SequentialParquetSampler(
+        shards,
+        global_batch_size=9,
+        seed=42,
+        seq_len=32,
+        stratum_weights={"stratum_a": 1 / 3, "stratum_b": 1 / 3, "stratum_c": 1 / 3},
+        local_cache_dir=cache_dir,
+    )
+    try:
+        uni_slots = uniform_sampler.scheduler.assignments_range(0, 9)
+        assert [s for s, _w, _e in uni_slots] == [
+            "stratum_a",
+            "stratum_b",
+            "stratum_c",
+        ] * 3
+    finally:
+        uniform_sampler.close()
+
+    # Unknown stratum, negative weight, or all-zero weights fail closed.
+    with pytest.raises(ValueError, match="Unknown strata"):
+        SequentialParquetSampler(
+            shards,
+            global_batch_size=4,
+            seq_len=32,
+            stratum_weights={"nope": 1.0},
+        )
+    with pytest.raises(ValueError, match="finite and >= 0.0"):
+        SequentialParquetSampler(
+            shards,
+            global_batch_size=4,
+            seq_len=32,
+            stratum_weights={"stratum_a": -1.0},
+        )
+    with pytest.raises(ValueError, match="at least one positive weight"):
+        SequentialParquetSampler(
+            shards,
+            global_batch_size=4,
+            seq_len=32,
+            stratum_weights={"stratum_a": 0.0, "stratum_b": 0.0, "stratum_c": 0.0},
+        )
+
+
+def test_sequential_sampler_cross_shard_boundary_and_custom_weights(
+    tmp_path: Path,
+) -> None:
+    from marin_dna.training.data import (
+        ParquetShardInfo,
+        SequentialParquetSampler,
+        VirtualTimeStratumScheduler,
+        resolve_stratum_integer_weights,
+    )
+
+    # Single stratum split across two contiguous shards (part-00000: 0..3, part-00001: 3..6).
+    seqs_s0 = ["AAAA" * 8, "CCCC" * 8, "GGGG" * 8]
+    seqs_s1 = ["TTTT" * 8, "ACGT" * 8, "TGCA" * 8]
+    shards: list[ParquetShardInfo] = []
+    stratum_dir = tmp_path / "data" / "stratum=multi"
+    stratum_dir.mkdir(parents=True, exist_ok=True)
+    for part_idx, (wid_start, seqs) in enumerate(((0, seqs_s0), (3, seqs_s1))):
+        p = stratum_dir / f"part-{part_idx:05d}.parquet"
+        tbl = pa.table(
+            {
+                "window_id": pa.array(
+                    list(range(wid_start, wid_start + len(seqs))), type=pa.uint64()
+                ),
+                "text": pa.array(seqs, type=pa.string()),
+            }
+        )
+        pq.write_table(tbl, p, compression="zstd", row_group_size=2)
+        shards.append(
+            ParquetShardInfo(
+                uri=str(p),
+                stratum="multi",
+                windows=len(seqs),
+                tokens=len(seqs) * 32,
+                size_bytes=p.stat().st_size,
+                window_id_start=wid_start,
+                window_id_end=wid_start + len(seqs),
+                row_groups=2,
+            )
+        )
+
+    sampler = SequentialParquetSampler(
+        shards,
+        global_batch_size=4,
+        seed=42,
+        seq_len=32,
+        rc_prob=0.0,
+        mask_prob=0.0,
+    )
+    try:
+        # Step 0 spans the shard boundary: windows 0,1,2 from part-00000 and 3 from part-00001.
+        b0, _sh0, _st0, asgns0 = sampler.sample_batch_with_meta(0, range(4))
+        assert [a.window_id for a in asgns0] == [0, 1, 2, 3]
+        assert [Path(a.shard_uri).name for a in asgns0] == [
+            "part-00000.parquet",
+            "part-00000.parquet",
+            "part-00000.parquet",
+            "part-00001.parquet",
+        ]
+        # Verify sample_assignment matches batch metadata and crosses epoch boundary cleanly.
+        assert sampler.sample_assignment(1, 0).window_id == 4
+        assert (
+            Path(sampler.sample_assignment(1, 0).shard_uri).name == "part-00001.parquet"
+        )
+        assert sampler.sample_assignment(1, 2).window_id == 0
+        assert sampler.sample_assignment(1, 2).epoch == 1
+        assert (
+            Path(sampler.sample_assignment(1, 2).shard_uri).name == "part-00000.parquet"
+        )
+        # Window 3 (TTTT...) differs from window 2 (GGGG...) confirming exact row lookup.
+        assert not np.array_equal(b0.input_ids[2], b0.input_ids[3])
+    finally:
+        sampler.close()
+
+    # Non-contiguous shard window_id range fails closed on sampler construction.
+    bad_shard = ParquetShardInfo(
+        uri=shards[1].uri,
+        stratum="multi",
+        windows=3,
+        tokens=96,
+        size_bytes=shards[1].size_bytes,
+        window_id_start=4,
+        window_id_end=7,
+        row_groups=2,
+    )
+    with pytest.raises(ValueError, match="window_id_start 4 != 3"):
+        SequentialParquetSampler(
+            [shards[0], bad_shard], global_batch_size=2, seq_len=32
+        )
+
+    # Custom non-uniform weights exercise _WEIGHT_INT_SCALE quantization.
+    active, int_w = resolve_stratum_integer_weights(
+        ("a", "b", "c"),
+        stratum_weights={"a": 0.7, "b": 0.2, "c": 0.1},
+    )
+    assert active == ("a", "b", "c")
+    total_w = sum(int_w)
+    assert [w / total_w for w in int_w] == pytest.approx([0.7, 0.2, 0.1], abs=1e-9)
+
+    # Zero-weight stratum exclusion drops zero-weighted strata cleanly.
+    active_sub, int_w_sub = resolve_stratum_integer_weights(
+        ("a", "b"),
+        stratum_weights={"a": 1.0, "b": 0.0},
+    )
+    assert active_sub == ("a",)
+    assert int_w_sub == (1,)
+
+    # Very small non-uniform weights must NOT collapse to uniform.
+    active_small, int_w_small = resolve_stratum_integer_weights(
+        ("a", "b"),
+        stratum_weights={"a": 1e-13, "b": 5e-13},
+    )
+    assert active_small == ("a", "b")
+    total_small = sum(int_w_small)
+    assert [w / total_small for w in int_w_small] == pytest.approx(
+        [1.0 / 6.0, 5.0 / 6.0], abs=1e-9
+    )
+
+    # Single-stratum scheduler rejects negative global_slot / start_slot.
+    single_sched = VirtualTimeStratumScheduler(("only",), (1,), {"only": 4})
+    with pytest.raises(ValueError, match="global_slot must be >= 0"):
+        single_sched.assignment_at(-1)
+    with pytest.raises(ValueError, match="start_slot must be >= 0"):
+        single_sched.assignments_range(-1, 2)
 
 
 def _fsdp_cp_ep_eval_worker(
@@ -4224,8 +4546,8 @@ def test_shared_row_group_store_concurrent_ram_eviction_no_use_after_close(
     from concurrent.futures import ThreadPoolExecutor
 
     from marin_dna.training.data import (
-        DeterministicParquetSampler,
         ParquetShardInfo,
+        SequentialParquetSampler,
         _SharedRowGroupStore,
     )
 
@@ -4240,9 +4562,8 @@ def test_shared_row_group_store_concurrent_ram_eviction_no_use_after_close(
         p.parent.mkdir(parents=True, exist_ok=True)
         tbl = pa.table(
             {
-                "source_id": pa.array([idx * 2, idx * 2 + 1], type=pa.uint64()),
+                "window_id": pa.array([0, 1], type=pa.uint64()),
                 "text": pa.array([seq, seq], type=pa.string()),
-                "bp": pa.array([len(seq), len(seq)], type=pa.uint64()),
             }
         )
         pq.write_table(tbl, p, compression="zstd")
@@ -4250,9 +4571,11 @@ def test_shared_row_group_store_concurrent_ram_eviction_no_use_after_close(
             ParquetShardInfo(
                 uri=f"s3://bucket/ds/stratum=s{idx}/part-00000.parquet",
                 stratum=f"s{idx}",
-                actual_tokens=len(seq) * 2,
+                windows=2,
+                tokens=len(seq) * 2,
                 size_bytes=p.stat().st_size,
-                records=2,
+                window_id_start=0,
+                window_id_end=2,
             )
         )
 
@@ -4280,8 +4603,8 @@ def test_shared_row_group_store_concurrent_ram_eviction_no_use_after_close(
         max_ram_entries=2,
         local_cache_dir=cache_dir,
     )
-    sampler = DeterministicParquetSampler(
-        shards, seed=7, seq_len=64, steps_per_shard=1, _shared_store=store
+    sampler = SequentialParquetSampler(
+        shards, global_batch_size=6, seed=7, seq_len=64, _shared_store=store
     )
 
     def _reader_task(worker_id: int) -> None:
@@ -4291,8 +4614,8 @@ def test_shared_row_group_store_concurrent_ram_eviction_no_use_after_close(
             # Trigger concurrent evictions while holding and reading zero-copy views.
             _ = store.read_row_group(shards[(idx + 1) % len(shards)], 0)
             _ = store.read_row_group(shards[(idx + 2) % len(shards)], 0)
-            sliced = sampler._slice_row_text(entry, 0, start=0, length=64)
-            assert sliced == expected_by_idx[idx][:64]
+            text = sampler._read_row_text(entry, 0)
+            assert text == expected_by_idx[idx]
 
     try:
         with ThreadPoolExecutor(max_workers=6) as ex:
