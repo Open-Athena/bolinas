@@ -125,6 +125,8 @@ def build_run_metadata(
     validation: ValidationConfig | None = None,
     seed: int = 42,
     grad_accum_steps: int = 1,
+    data_prefix: str | None = None,
+    stratum_weights: dict[str, float] | None = None,
 ) -> dict[str, Any]:
     """Build static wandb.config / run manifest metadata."""
     return {
@@ -166,6 +168,10 @@ def build_run_metadata(
             "global_batch_tokens": global_batch_tokens,
             "grad_accum_steps": int(grad_accum_steps),
             "seed": int(seed),
+            "data_prefix": data_prefix,
+            "stratum_weights": (
+                dict(stratum_weights) if stratum_weights is not None else None
+            ),
             "total_steps": total_steps,
             "lr_schedule": {
                 "kind": lr_schedule.kind.value,

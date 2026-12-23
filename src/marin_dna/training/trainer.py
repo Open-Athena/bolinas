@@ -58,8 +58,10 @@ from marin_dna.training.checkpointing import (
     select_resume_checkpoint,
 )
 from marin_dna.training.data import (
+    PINNED_PHASE1_DATA_PREFIX,
     PrefetchingParquetLoader,
     load_dataset_manifest,
+    resolve_stratum_weights,
 )
 from marin_dna.training.lr_schedule import (
     LrScheduleConfig,
@@ -94,8 +96,9 @@ class TrainRunConfig:
     """Explicit training run configuration (all runtime/parallel/IO flags live here)."""
 
     model_spec: BiMamba2MoeSpec
-    data_prefix: str
     metrics_path: Path
+    data_prefix: str = PINNED_PHASE1_DATA_PREFIX
+    stratum_weights: dict[str, float] | None = None
     parallel: ParallelConfig = field(default_factory=ParallelConfig)
     backend: BackendConfig = field(default_factory=BackendConfig)
     optimizer: HyperballOptimizerConfig = field(
@@ -112,7 +115,6 @@ class TrainRunConfig:
     lr_schedule: LrScheduleConfig = field(default_factory=LrScheduleConfig)
     merge_windows: tuple[MergeWindowConfig, ...] = ()
     seed: int = 42
-    steps_per_shard: int = 64
     prefetch_workers: int = 4
     prefetch_steps: int = 24
     data_cache_dir: str | None = None
@@ -775,6 +777,11 @@ def run_training(cfg: TrainRunConfig) -> dict[str, Any]:
             require_phase1_strata=cfg.validate_dataset_schema,
             require_pinned_export=cfg.require_pinned_export,
         )
+        resolved_stratum_weights = resolve_stratum_weights(
+            manifest_info.eligible_strata,
+            stratum_weights=cfg.stratum_weights,
+            strata_windows=manifest_info.strata_windows,
+        )
         startup_watchdog.heartbeat()
 
         if cfg.validation is not None:
@@ -821,6 +828,8 @@ def run_training(cfg: TrainRunConfig) -> dict[str, Any]:
             validation=cfg.validation,
             seed=cfg.seed,
             grad_accum_steps=cfg.grad_accum_steps,
+            data_prefix=cfg.data_prefix,
+            stratum_weights=resolved_stratum_weights,
         )
         tracker = MetricsTracker(
             cfg.metrics_path,
@@ -857,10 +866,11 @@ def run_training(cfg: TrainRunConfig) -> dict[str, Any]:
             manifest_info.shards,
             start_step=start_step,
             end_step=end_step,
+            global_batch_size=cfg.global_batch_size,
             sample_indices=sample_indices,
             seed=cfg.seed,
             seq_len=cfg.seq_len,
-            steps_per_shard=cfg.steps_per_shard,
+            stratum_weights=cfg.stratum_weights,
             validate_schema=cfg.validate_dataset_schema,
             num_workers=cfg.prefetch_workers,
             prefetch_steps=cfg.prefetch_steps,
@@ -890,11 +900,17 @@ def run_training(cfg: TrainRunConfig) -> dict[str, Any]:
             batch = loader.next_batch(step) if loader is not None else None
             if cfg.record_replay_fingerprints and cp_rank == 0:
                 assert batch is not None
+                assert loader is not None
+                step_assignments = loader.last_assignments
                 for i, s_idx in enumerate(sample_indices):
+                    asgn = step_assignments[i]
                     replay_fingerprints.append(
                         {
                             "step": step,
                             "sample_idx": int(s_idx),
+                            "stratum": asgn.stratum,
+                            "window_id": int(asgn.window_id),
+                            "epoch": int(asgn.epoch),
                             "sha256": batch_sample_fingerprint(
                                 input_ids_row=batch.input_ids[i],
                                 labels_row=batch.labels[i],
@@ -1443,6 +1459,7 @@ def run_training(cfg: TrainRunConfig) -> dict[str, Any]:
         "inventory_sha256": manifest_info.inventory_sha256,
         "total_parquet_bytes": manifest_info.total_parquet_bytes,
         "weighting_method": manifest_info.weighting_method,
+        "stratum_weights": resolved_stratum_weights,
         "dataset_revision": manifest_info.dataset_revision,
         "touched_shards": touched_shards,
         "touched_strata": touched_strata,

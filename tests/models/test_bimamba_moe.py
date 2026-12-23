@@ -16,6 +16,7 @@ from marin_dna.models.bimamba_moe.tokenization import (
     BASE_G_ID,
     BASE_N_ID,
     BASE_T_ID,
+    EOS_TOKEN_ID,
     MASK_TOKEN_ID,
     MLM_IGNORE_INDEX,
     PAD_TOKEN_ID,
@@ -51,8 +52,8 @@ def test_medium_spec_parameter_census_and_flops_match_pinned_values() -> None:
     )
 
 
-def test_tokenization_normalizes_case_iupac_and_stitch_tokens() -> None:
-    seq = "AcgtN@bdkmrsvwxyBDHKMRSVWXY"
+def test_tokenization_normalizes_case_iupac_inosine_and_stitch_tokens() -> None:
+    seq = "AcgtN@bdkmrsvwxyBDHIKMRSVWXYi\n"
     encoded = encode_dna(seq)
 
     expected_ids = np.array(
@@ -63,7 +64,8 @@ def test_tokenization_normalizes_case_iupac_and_stitch_tokens() -> None:
             BASE_T_ID,
             BASE_N_ID,
             STITCH_TOKEN_ID,
-            *([BASE_N_ID] * 21),
+            *([BASE_N_ID] * 23),
+            EOS_TOKEN_ID,
         ],
         dtype=np.int64,
     )
@@ -76,7 +78,9 @@ def test_tokenization_normalizes_case_iupac_and_stitch_tokens() -> None:
             False,
             False,
             *([True] * 10),
-            *([False] * 11),
+            *([False] * 12),
+            True,
+            False,
         ],
         dtype=bool,
     )
@@ -96,7 +100,7 @@ def test_tokenization_normalizes_case_iupac_and_stitch_tokens() -> None:
         "T",
         "N",
     )
-    assert decode_dna_ids(encoded.input_ids) == "ACGTN@" + ("N" * 21)
+    assert decode_dna_ids(encoded.input_ids) == "ACGTN@" + ("N" * 23) + "\n"
 
 
 def test_tokenization_rejects_unexpected_characters() -> None:
@@ -104,36 +108,43 @@ def test_tokenization_rejects_unexpected_characters() -> None:
         encode_dna("ACGT#")
 
 
-def test_reverse_complement_encoded_preserves_stitch_and_lowercase_mask() -> None:
-    encoded = encode_dna("Aa@cGt")
+def test_reverse_complement_encoded_preserves_stitch_eos_and_lowercase_mask() -> None:
+    encoded = encode_dna("Aa@c\nGt")
     rc = reverse_complement_encoded(encoded)
-    assert decode_dna_ids(rc.input_ids) == "ACG@TT"
+    assert decode_dna_ids(rc.input_ids) == "AC\nG@TT"
     np.testing.assert_array_equal(
-        rc.is_lowercase, np.array([True, False, True, False, True, False], dtype=bool)
+        rc.is_lowercase,
+        np.array([True, False, False, True, False, True, False], dtype=bool),
     )
 
 
-def test_bert_mlm_mask_excludes_stitch_and_pad_and_is_deterministic() -> None:
-    row = encode_dna("ACGT" * 20 + "@@" + "acgt" * 10)
+def test_bert_mlm_mask_excludes_eos_stitch_and_pad_and_is_deterministic() -> None:
+    row = encode_dna("ACGT" * 10 + "\n" + "ACGT" * 10 + "@@" + "acgt" * 10)
     ids = np.stack(
-        [row.input_ids, np.concatenate([row.input_ids[:60], np.full(62, PAD_TOKEN_ID)])]
+        [row.input_ids, np.concatenate([row.input_ids[:60], np.full(63, PAD_TOKEN_ID)])]
     )
     lower = np.stack(
         [
             row.is_lowercase,
-            np.concatenate([row.is_lowercase[:60], np.zeros(62, dtype=bool)]),
+            np.concatenate([row.is_lowercase[:60], np.zeros(63, dtype=bool)]),
         ]
     )
 
-    batch_a = apply_bert_mlm_mask(ids, lower, rng=np.random.default_rng(1234))
-    batch_b = apply_bert_mlm_mask(ids, lower, rng=np.random.default_rng(1234))
+    batch_a = apply_bert_mlm_mask(
+        ids, lower, rng=np.random.default_rng(1234), mask_prob=1.0
+    )
+    batch_b = apply_bert_mlm_mask(
+        ids, lower, rng=np.random.default_rng(1234), mask_prob=1.0
+    )
 
     np.testing.assert_array_equal(batch_a.input_ids, batch_b.input_ids)
     np.testing.assert_array_equal(batch_a.labels, batch_b.labels)
     np.testing.assert_array_equal(batch_a.is_lowercase, batch_b.is_lowercase)
     np.testing.assert_array_equal(batch_a.is_rc, batch_b.is_rc)
 
-    # <stitch> and <pad> must never be masked or included in loss labels.
+    # <eos>, <stitch>, and <pad> must never be masked or included in loss labels even at mask_prob=1.0.
+    assert np.any(batch_a.input_ids == EOS_TOKEN_ID)
+    assert np.all(batch_a.labels[batch_a.input_ids == EOS_TOKEN_ID] == MLM_IGNORE_INDEX)
     assert np.all(
         batch_a.labels[batch_a.input_ids == STITCH_TOKEN_ID] == MLM_IGNORE_INDEX
     )
