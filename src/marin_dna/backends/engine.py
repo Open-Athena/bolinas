@@ -14,6 +14,7 @@ from torch.distributed.fsdp import MixedPrecisionPolicy, fully_shard
 
 from marin_dna.backends.distributed import (
     ParallelMesh,
+    build_cp_valid_prefix_plan,
     cp_exchange_conv_halo,
     cp_recv_initial_state,
     cp_send_final_state,
@@ -34,6 +35,8 @@ from marin_dna.models.bimamba_moe.modeling_bimamba_moe import (
     BiMamba2RoutedExperts,
     ExecutionHooks,
     MoeLayerStats,
+    ValidPrefixPlan,
+    validate_and_build_local_valid_prefix_plan,
 )
 
 
@@ -65,6 +68,15 @@ class BackendExecutionHooks:
     @property
     def compute_local_qb(self) -> bool:
         return False
+
+    def build_valid_prefix_plan(
+        self, attention_mask: torch.Tensor
+    ) -> ValidPrefixPlan | None:
+        if self.parallel_mesh is None or self.cp_size <= 1:
+            return validate_and_build_local_valid_prefix_plan(attention_mask)
+        return build_cp_valid_prefix_plan(
+            attention_mask, cp_mesh=self.parallel_mesh.cp_mesh
+        )
 
     def serialize_reverse_branch(
         self, u_rev: torch.Tensor, fwd_out: torch.Tensor

@@ -2,7 +2,8 @@
 
 import math
 from dataclasses import dataclass
-from typing import ClassVar, Protocol, runtime_checkable
+from enum import Enum
+from typing import Any, ClassVar, Protocol, runtime_checkable
 
 import torch
 import torch.nn.functional as F
@@ -32,6 +33,101 @@ class BiMamba2MoeOutput(MaskedLMOutput):
 
 
 @runtime_checkable
+class ValidPrefixPlan(Protocol):
+    """Symmetric involution permuting each sample's valid prefix while fixing trailing pad."""
+
+    def apply(self, x: torch.Tensor) -> torch.Tensor: ...
+
+
+class _UnresolvedPlan(Enum):
+    SENTINEL = 0
+
+
+def _gather_along_seq(x: torch.Tensor, perm: torch.Tensor) -> torch.Tensor:
+    idx = perm.view(*perm.shape, *([1] * (x.ndim - 2))).expand_as(x)
+    return torch.gather(x, dim=1, index=idx)
+
+
+class _InvolutionPermuteFn(torch.autograd.Function):
+    """Deterministic gather-only autograd op for a symmetric dim=1 involution."""
+
+    @staticmethod
+    def forward(ctx: Any, x: torch.Tensor, perm: torch.Tensor) -> torch.Tensor:
+        ctx.save_for_backward(perm)
+        return _gather_along_seq(x, perm)
+
+    @staticmethod
+    def backward(ctx: Any, grad_out: torch.Tensor) -> tuple[torch.Tensor, None]:
+        (perm,) = ctx.saved_tensors
+        return _gather_along_seq(grad_out, perm), None
+
+
+@dataclass(frozen=True)
+class LocalValidPrefixPlan:
+    """Single-rank (cp=1) valid-prefix involution plan reused across all layers."""
+
+    perm: torch.Tensor
+
+    def apply(self, x: torch.Tensor) -> torch.Tensor:
+        return _InvolutionPermuteFn.apply(x, self.perm)
+
+
+def validate_and_build_local_valid_prefix_plan(
+    attention_mask: torch.Tensor,
+) -> LocalValidPrefixPlan | None:
+    """Validate contiguous right-padding on ``attention_mask`` and build local involution.
+
+    Returns ``None`` when all positions are valid so callers take the zero-overhead
+    unpadded fast path.
+    """
+    if attention_mask.ndim != 2:
+        raise ValueError(
+            "attention_mask must be 2D [batch, seq_len], "
+            f"got shape {tuple(attention_mask.shape)}"
+        )
+    batch_size, seq_len = attention_mask.shape
+    if batch_size == 0 or seq_len == 0:
+        return None
+
+    if attention_mask.dtype == torch.bool:
+        token_valid = attention_mask
+        has_invalid_values = token_valid.new_zeros((), dtype=torch.bool)
+    else:
+        has_invalid_values = ((attention_mask != 0) & (attention_mask != 1)).any()
+        token_valid = attention_mask != 0
+
+    has_pad = (~token_valid).any()
+    has_zero_to_one = (
+        (~token_valid[:, :-1] & token_valid[:, 1:]).any()
+        if seq_len > 1
+        else token_valid.new_zeros((), dtype=torch.bool)
+    )
+    invalid_vals_b, has_pad_b, bad_order_b = torch.stack(
+        [has_invalid_values, has_pad, has_zero_to_one]
+    ).tolist()
+    if invalid_vals_b:
+        raise ValueError("attention_mask must contain only boolean or 0/1 values")
+    if bad_order_b:
+        raise ValueError(
+            "attention_mask must use contiguous right-padding (1...1 0...0 per sample); "
+            "left-padded or non-contiguous masks are not supported"
+        )
+    if not has_pad_b:
+        return None
+
+    valid_lengths = token_valid.sum(dim=1, dtype=torch.long)
+    positions = torch.arange(
+        seq_len, device=token_valid.device, dtype=torch.long
+    ).unsqueeze(0)
+    perm = torch.where(
+        positions < valid_lengths.unsqueeze(1),
+        valid_lengths.unsqueeze(1) - 1 - positions,
+        positions,
+    )
+    return LocalValidPrefixPlan(perm=perm)
+
+
+@runtime_checkable
 class ExecutionHooks(Protocol):
     """Optional Tier 1 runtime hooks keeping canonical module __call__ / FSDP2 intact."""
 
@@ -43,6 +139,10 @@ class ExecutionHooks(Protocol):
 
     @property
     def compute_local_qb(self) -> bool: ...
+
+    def build_valid_prefix_plan(
+        self, attention_mask: torch.Tensor
+    ) -> ValidPrefixPlan | None: ...
 
     def serialize_reverse_branch(
         self, u_rev: torch.Tensor, fwd_out: torch.Tensor
@@ -705,16 +805,45 @@ class BiMamba2MoeBlock(nn.Module):
         *,
         token_valid: torch.Tensor | None = None,
         exec_hooks: ExecutionHooks | None = None,
+        reverse_plan: ValidPrefixPlan
+        | None
+        | _UnresolvedPlan = _UnresolvedPlan.SENTINEL,
     ) -> tuple[torch.Tensor, MoeLayerStats]:
+        if isinstance(reverse_plan, _UnresolvedPlan):
+            if token_valid is None:
+                resolved_plan: ValidPrefixPlan | None = None
+            elif exec_hooks is not None and exec_hooks.cp_size > 1:
+                resolved_plan = exec_hooks.build_valid_prefix_plan(token_valid)
+            else:
+                resolved_plan = validate_and_build_local_valid_prefix_plan(token_valid)
+        else:
+            resolved_plan = reverse_plan
+
         u = self.mixer_norm(hidden_states)
         fwd_out = self.mamba_fwd(u, exec_hooks=exec_hooks, reverse=False)
         assert isinstance(fwd_out, torch.Tensor)
-        u_rev = torch.flip(u, dims=(1,))
-        if exec_hooks is not None:
-            u_rev = exec_hooks.serialize_reverse_branch(u_rev, fwd_out)
-        rev_raw = self.mamba_rev(u_rev, exec_hooks=exec_hooks, reverse=True)
-        assert isinstance(rev_raw, torch.Tensor)
-        rev_out = torch.flip(rev_raw, dims=(1,))
+        if resolved_plan is None:
+            u_rev = torch.flip(u, dims=(1,))
+            if exec_hooks is not None:
+                u_rev = exec_hooks.serialize_reverse_branch(u_rev, fwd_out)
+            rev_raw = self.mamba_rev(u_rev, exec_hooks=exec_hooks, reverse=True)
+            assert isinstance(rev_raw, torch.Tensor)
+            rev_out = torch.flip(rev_raw, dims=(1,))
+        else:
+            # Serialize before the CP all-to-all involution so backward completes the
+            # reverse branch's collectives before launching forward-branch CP P2P.
+            u_rev_in = (
+                exec_hooks.serialize_reverse_branch(u, fwd_out)
+                if exec_hooks is not None
+                else u
+            )
+            u_rev = resolved_plan.apply(u_rev_in)
+            # Valid-prefix involution places each sample's reversed valid prefix at
+            # global [0 .. n_b - 1] and keeps <pad> at [n_b .. P - 1], so the reverse
+            # mixer scans left-to-right across CP ranks with <pad> strictly at the tail.
+            rev_raw = self.mamba_rev(u_rev, exec_hooks=exec_hooks, reverse=False)
+            assert isinstance(rev_raw, torch.Tensor)
+            rev_out = resolved_plan.apply(rev_raw)
         hidden_states = hidden_states + 0.5 * (fwd_out + rev_out)
 
         moe_out, moe_stats = self.moe(
@@ -784,8 +913,26 @@ class BiMamba2MoeModel(BiMamba2MoePreTrainedModel):
         *,
         exec_hooks: ExecutionHooks | None = None,
     ) -> tuple[torch.Tensor, tuple[MoeLayerStats, ...]]:
+        if attention_mask is not None:
+            if attention_mask.shape != input_ids.shape:
+                raise ValueError(
+                    f"attention_mask shape {tuple(attention_mask.shape)} must match "
+                    f"input_ids shape {tuple(input_ids.shape)}"
+                )
+            if exec_hooks is not None and exec_hooks.cp_size > 1:
+                reverse_plan: ValidPrefixPlan | None = (
+                    exec_hooks.build_valid_prefix_plan(attention_mask)
+                )
+            else:
+                reverse_plan = validate_and_build_local_valid_prefix_plan(
+                    attention_mask
+                )
+            token_valid: torch.Tensor | None = attention_mask.bool()
+        else:
+            reverse_plan = None
+            token_valid = None
+
         hidden_states = self.embed_tokens(input_ids)
-        token_valid = attention_mask.bool() if attention_mask is not None else None
 
         all_moe_stats: list[MoeLayerStats] = []
         for layer in self.layers:
@@ -795,10 +942,14 @@ class BiMamba2MoeModel(BiMamba2MoePreTrainedModel):
                     hidden_states,
                     token_valid=token_valid,
                     exec_hooks=exec_hooks,
+                    reverse_plan=reverse_plan,
                 )
             else:
                 hidden_states, stats = layer(
-                    hidden_states, token_valid=token_valid, exec_hooks=exec_hooks
+                    hidden_states,
+                    token_valid=token_valid,
+                    exec_hooks=exec_hooks,
+                    reverse_plan=reverse_plan,
                 )
             all_moe_stats.append(stats)
 

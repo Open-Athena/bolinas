@@ -323,6 +323,190 @@ def cp_send_final_state(
     return _CpSendStateFn.apply(y_local, final_state, ranks[dst_idx], cp_group)
 
 
+def _run_cp_involution_all_to_all(
+    x: torch.Tensor,
+    send_gather: torch.Tensor,
+    unpack_gather: torch.Tensor,
+    splits: list[int],
+    cp_group: dist.ProcessGroup,
+) -> torch.Tensor:
+    orig_shape = x.shape
+    batch_size, local_seq_len = orig_shape[0], orig_shape[1]
+    tail_shape = orig_shape[2:]
+    x_flat = x.reshape(batch_size * local_seq_len, *tail_shape)
+    send_buf = x_flat.index_select(0, send_gather).contiguous()
+    recv_buf = torch.empty_like(send_buf)
+    dist.all_to_all_single(
+        recv_buf,
+        send_buf,
+        output_split_sizes=splits,
+        input_split_sizes=splits,
+        group=cp_group,
+    )
+    out_flat = recv_buf.index_select(0, unpack_gather)
+    return out_flat.reshape(orig_shape)
+
+
+class _CpInvolutionAllToAllFn(torch.autograd.Function):
+    """Self-adjoint differentiable CP involution via gather -> all_to_all -> gather."""
+
+    @staticmethod
+    def forward(
+        ctx: Any,
+        x: torch.Tensor,
+        send_gather: torch.Tensor,
+        unpack_gather: torch.Tensor,
+        splits: list[int],
+        cp_group: dist.ProcessGroup,
+    ) -> torch.Tensor:
+        ctx.save_for_backward(send_gather, unpack_gather)
+        ctx.splits = splits
+        ctx.cp_group = cp_group
+        return _run_cp_involution_all_to_all(
+            x, send_gather, unpack_gather, splits, cp_group
+        )
+
+    @staticmethod
+    def backward(
+        ctx: Any, grad_out: torch.Tensor
+    ) -> tuple[torch.Tensor, None, None, None, None]:
+        send_gather, unpack_gather = ctx.saved_tensors
+        grad_in = _run_cp_involution_all_to_all(
+            grad_out, send_gather, unpack_gather, ctx.splits, ctx.cp_group
+        )
+        return grad_in, None, None, None, None
+
+
+@dataclass(frozen=True)
+class CpValidPrefixPlan:
+    """Precomputed CP-sharded valid-prefix involution reused across all layers."""
+
+    send_gather: torch.Tensor
+    unpack_gather: torch.Tensor
+    splits: list[int]
+    cp_group: dist.ProcessGroup
+
+    def apply(self, x: torch.Tensor) -> torch.Tensor:
+        return _CpInvolutionAllToAllFn.apply(
+            x, self.send_gather, self.unpack_gather, self.splits, self.cp_group
+        )
+
+
+def build_cp_valid_prefix_plan(
+    attention_mask: torch.Tensor,
+    *,
+    cp_mesh: DeviceMesh,
+) -> CpValidPrefixPlan | None:
+    """Validate global right-padding across CP ranks and build involution plan.
+
+    Returns ``None`` when all tokens across all CP ranks are valid so callers take
+    the zero-communication unpadded fast path.
+    """
+    if attention_mask.ndim != 2:
+        raise ValueError(
+            "attention_mask must be 2D [batch, local_seq_len], "
+            f"got shape {tuple(attention_mask.shape)}"
+        )
+    batch_size, local_seq_len = attention_mask.shape
+    if batch_size == 0 or local_seq_len == 0:
+        return None
+
+    cp_size = cp_mesh.size()
+    cp_rank = int(cp_mesh.get_local_rank())
+    cp_group = cp_mesh.get_group()
+    device = attention_mask.device
+
+    if attention_mask.dtype == torch.bool:
+        token_valid = attention_mask
+        bad_vals_row = torch.zeros(batch_size, dtype=torch.int64, device=device)
+    else:
+        bad_vals_row = (
+            ((attention_mask != 0) & (attention_mask != 1)).any(dim=1).to(torch.int64)
+        )
+        token_valid = attention_mask != 0
+
+    local_counts = token_valid.sum(dim=1, dtype=torch.int64)
+    first_valid = token_valid[:, 0].to(torch.int64)
+    last_valid = token_valid[:, -1].to(torch.int64)
+    if local_seq_len > 1:
+        bad_order_row = (
+            (~token_valid[:, :-1] & token_valid[:, 1:]).any(dim=1).to(torch.int64)
+        )
+    else:
+        bad_order_row = torch.zeros(batch_size, dtype=torch.int64, device=device)
+
+    local_summary = torch.stack(
+        [local_counts, first_valid, last_valid, bad_order_row, bad_vals_row],
+        dim=1,
+    ).contiguous()
+    gathered_list = [torch.empty_like(local_summary) for _ in range(cp_size)]
+    dist.all_gather(gathered_list, local_summary, group=cp_group)
+    gathered = torch.stack(gathered_list, dim=0)  # [cp_size, batch_size, 5]
+
+    any_bad_vals = gathered[:, :, 4].any()
+    any_local_bad_order = gathered[:, :, 3].any()
+    # Cross-rank boundary check: rank r ends with 0 and rank r+1 starts with 1.
+    any_boundary_bad_order = (
+        (gathered[:-1, :, 2] == 0) & (gathered[1:, :, 1] == 1)
+    ).any()
+    global_valid_lengths = gathered[:, :, 0].sum(dim=0)
+    global_seq_len = cp_size * local_seq_len
+    has_pad = (global_valid_lengths < global_seq_len).any()
+
+    bad_vals_b, local_bad_b, boundary_bad_b, has_pad_b = torch.stack(
+        [any_bad_vals, any_local_bad_order, any_boundary_bad_order, has_pad]
+    ).tolist()
+    if bad_vals_b:
+        raise ValueError("attention_mask must contain only boolean or 0/1 values")
+    if local_bad_b or boundary_bad_b:
+        raise ValueError(
+            "attention_mask must use contiguous right-padding (1...1 0...0 per sample); "
+            "left-padded or non-contiguous masks are not supported"
+        )
+    if not has_pad_b:
+        return None
+
+    local_total = batch_size * local_seq_len
+    batch_idx = (
+        torch.arange(batch_size, device=device, dtype=torch.long)
+        .unsqueeze(1)
+        .expand(batch_size, local_seq_len)
+    )
+    local_pos = (
+        torch.arange(local_seq_len, device=device, dtype=torch.long)
+        .unsqueeze(0)
+        .expand(batch_size, local_seq_len)
+    )
+    global_pos = cp_rank * local_seq_len + local_pos
+    n_b = global_valid_lengths.unsqueeze(1)
+    dst_global = torch.where(global_pos < n_b, n_b - 1 - global_pos, global_pos)
+    dst_rank = torch.div(dst_global, local_seq_len, rounding_mode="floor")
+    dst_local_pos = dst_global - dst_rank * local_seq_len
+
+    flat_dst_rank = dst_rank.reshape(-1)
+    flat_dst_slot = (batch_idx * local_seq_len + dst_local_pos).reshape(-1)
+    send_key = flat_dst_rank * local_total + flat_dst_slot
+    send_gather = torch.argsort(send_key, stable=True)
+
+    # Because f_b is a symmetric involution, rank r receives from rank q at the exact
+    # local slots where flat_dst_rank == q, in strictly increasing local-slot order.
+    recv_order = torch.argsort(flat_dst_rank, stable=True)
+    unpack_gather = torch.argsort(recv_order, stable=True)
+
+    sorted_dst_ranks = flat_dst_rank.index_select(0, recv_order)
+    boundaries = torch.arange(cp_size + 1, device=device, dtype=sorted_dst_ranks.dtype)
+    offs = torch.searchsorted(sorted_dst_ranks, boundaries, side="left")
+    counts = offs[1:] - offs[:-1]
+    splits: list[int] = [int(v) for v in counts.tolist()]
+
+    return CpValidPrefixPlan(
+        send_gather=send_gather,
+        unpack_gather=unpack_gather,
+        splits=splits,
+        cp_group=cp_group,
+    )
+
+
 class _AllToAllSingleFn(torch.autograd.Function):
     """Differentiable variable-split all_to_all_single across EP ranks."""
 

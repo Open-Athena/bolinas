@@ -663,3 +663,333 @@ def test_scaling_recipe_invariants_width_scaled_init_conv_fixed_and_dff64(
     reloaded = transformers.AutoModelForMaskedLM.from_pretrained(save_dir)
     assert reloaded.config.initializer_range == pytest.approx(0.031)
     assert reloaded.config.conv_initializer_range == pytest.approx(0.015)
+
+
+def test_valid_prefix_involution_roundtrip_and_mask_validation() -> None:
+    torch = pytest.importorskip("torch")
+    pytest.importorskip("transformers")
+    from marin_dna.models.bimamba_moe.configuration_bimamba_moe import BiMamba2MoeConfig
+    from marin_dna.models.bimamba_moe.modeling_bimamba_moe import (
+        BiMamba2MoeForMaskedLM,
+        validate_and_build_local_valid_prefix_plan,
+    )
+
+    # All-ones masks take the zero-overhead unpadded fast path (None plan).
+    assert (
+        validate_and_build_local_valid_prefix_plan(
+            torch.ones((3, 16), dtype=torch.bool)
+        )
+        is None
+    )
+    assert (
+        validate_and_build_local_valid_prefix_plan(
+            torch.ones((3, 16), dtype=torch.long)
+        )
+        is None
+    )
+
+    # Mixed valid lengths including n_b=0, n_b=1, interior, and full n_b=P.
+    seq_len = 16
+    valid_lengths = [0, 1, 5, 11, seq_len]
+    mask = torch.zeros((len(valid_lengths), seq_len), dtype=torch.bool)
+    for b, n_b in enumerate(valid_lengths):
+        mask[b, :n_b] = True
+
+    plan = validate_and_build_local_valid_prefix_plan(mask)
+    assert plan is not None
+
+    torch.manual_seed(7)
+    x = torch.randn(len(valid_lengths), seq_len, 12, requires_grad=True)
+    y = plan.apply(x)
+
+    # Exact prefix reversal + fixed trailing pad.
+    expected = x.detach().clone()
+    for b, n_b in enumerate(valid_lengths):
+        if n_b > 0:
+            expected[b, :n_b] = torch.flip(x.detach()[b, :n_b], dims=(0,))
+    assert torch.equal(y.detach(), expected)
+
+    # Bitwise involution round-trip in both forward and backward.
+    rt = plan.apply(y)
+    assert torch.equal(rt.detach(), x.detach())
+    grad_out = torch.randn_like(x)
+    rt.backward(grad_out)
+    assert x.grad is not None
+    assert torch.equal(x.grad, grad_out)
+
+    # Fail-fast mask validation: left-padded, non-contiguous, non-binary, shape mismatch.
+    for bad_mask in (
+        torch.tensor([[0, 0, 1, 1]], dtype=torch.long),
+        torch.tensor([[1, 0, 1, 0]], dtype=torch.long),
+        torch.tensor([[1, 1, 1, 1], [1, 1, 0, 1]], dtype=torch.bool),
+    ):
+        with pytest.raises(ValueError, match="contiguous right-padding"):
+            validate_and_build_local_valid_prefix_plan(bad_mask)
+
+    for bad_val_mask in (
+        torch.tensor([[1, 2, 0, 0]], dtype=torch.long),
+        torch.tensor([[1, -1, 0, 0]], dtype=torch.long),
+    ):
+        with pytest.raises(ValueError, match="boolean or 0/1"):
+            validate_and_build_local_valid_prefix_plan(bad_val_mask)
+
+    spec = BiMamba2MoeSpec(
+        vocab_size=64,
+        hidden_size=32,
+        num_hidden_layers=1,
+        num_heads=2,
+        head_dim=32,
+        expand=2,
+        d_state=8,
+        ngroups=1,
+        d_conv=4,
+        chunk_size=8,
+        num_experts=4,
+        num_experts_per_token=2,
+        moe_intermediate_size=32,
+        shared_expert_intermediate_size=32,
+    )
+    model = BiMamba2MoeForMaskedLM(BiMamba2MoeConfig.from_spec(spec))
+    with pytest.raises(ValueError, match="must match input_ids shape"):
+        model(
+            torch.randint(5, 10, (2, 8)),
+            attention_mask=torch.ones((2, 6), dtype=torch.bool),
+        )
+
+
+def test_bimamba_moe_unpadded_fast_path_and_fixed_shape_right_pad_isolation() -> None:
+    torch = pytest.importorskip("torch")
+    pytest.importorskip("transformers")
+    import torch.nn.functional as F
+
+    from marin_dna.models.bimamba_moe.configuration_bimamba_moe import BiMamba2MoeConfig
+    from marin_dna.models.bimamba_moe.modeling_bimamba_moe import BiMamba2MoeForMaskedLM
+
+    prev_det = torch.are_deterministic_algorithms_enabled()
+    torch.use_deterministic_algorithms(True)
+    try:
+        spec = BiMamba2MoeSpec(
+            vocab_size=64,
+            hidden_size=32,
+            num_hidden_layers=2,
+            num_heads=2,
+            head_dim=32,
+            expand=2,
+            d_state=8,
+            ngroups=1,
+            d_conv=4,
+            chunk_size=8,
+            num_experts=4,
+            num_experts_per_token=2,
+            moe_intermediate_size=32,
+            shared_expert_intermediate_size=32,
+        )
+        torch.manual_seed(101)
+        model = BiMamba2MoeForMaskedLM(BiMamba2MoeConfig.from_spec(spec))
+        # Populate non-zero conv1d biases so any padding leak into mamba_rev is amplified.
+        with torch.no_grad():
+            for layer in model.model.layers:
+                assert layer.mamba_fwd.conv1d.bias is not None
+                assert layer.mamba_rev.conv1d.bias is not None
+                layer.mamba_fwd.conv1d.bias.normal_(mean=0.0, std=0.25)
+                layer.mamba_rev.conv1d.bias.normal_(mean=0.0, std=0.25)
+
+        # 1. Unpadded fast path: attention_mask=None vs all-ones (bool/long) are bitwise identical.
+        ids_full = torch.randint(5, 10, (2, 16), dtype=torch.long)
+        lbl_full = torch.full_like(ids_full, MLM_IGNORE_INDEX)
+        lbl_full[:, ::3] = ids_full[:, ::3]
+
+        def _run_and_capture(
+            ids: torch.Tensor, mask: torch.Tensor | None, labels: torch.Tensor
+        ) -> tuple[torch.Tensor, torch.Tensor, dict[str, torch.Tensor]]:
+            model.zero_grad(set_to_none=True)
+            out = model(ids, attention_mask=mask, labels=labels, return_dict=True)
+            assert out.loss is not None
+            out.loss.backward()
+            grads = {
+                n: p.grad.detach().clone()
+                for n, p in model.named_parameters()
+                if p.grad is not None
+            }
+            return out.logits.detach().clone(), out.loss.detach().clone(), grads
+
+        logits_none, loss_none, grads_none = _run_and_capture(ids_full, None, lbl_full)
+        for all_ones in (
+            torch.ones_like(ids_full, dtype=torch.bool),
+            torch.ones_like(ids_full, dtype=torch.long),
+        ):
+            logits_m, loss_m, grads_m = _run_and_capture(ids_full, all_ones, lbl_full)
+            assert torch.equal(logits_m, logits_none)
+            assert torch.equal(loss_m, loss_none)
+            for name, g_ref in grads_none.items():
+                assert torch.equal(grads_m[name], g_ref), f"grad mismatch on {name}"
+
+        # 2. Fixed-shape right-pad isolation (including under HF gradient checkpointing).
+        batch_size, seq_len, n0 = 3, 32, 13
+        ids_a = torch.full((batch_size, seq_len), PAD_TOKEN_ID, dtype=torch.long)
+        ids_a[0, :n0] = torch.randint(5, 10, (n0,), dtype=torch.long)
+        ids_a[1, :21] = torch.randint(5, 10, (21,), dtype=torch.long)
+        mask_a = torch.zeros((batch_size, seq_len), dtype=torch.bool)
+        mask_a[0, :n0] = True
+        mask_a[1, :21] = True  # sample 2 has n_2 = 0 (all pad)
+
+        # Mutate trailing pad IDs on sample 0 AND mutate other samples' valid lengths/IDs.
+        ids_b = ids_a.clone()
+        ids_b[0, n0:] = torch.randint(5, 10, (seq_len - n0,), dtype=torch.long)
+        ids_b[1, :] = torch.randint(5, 10, (seq_len,), dtype=torch.long)
+        ids_b[2, :] = torch.randint(5, 10, (seq_len,), dtype=torch.long)
+        mask_b = torch.zeros((batch_size, seq_len), dtype=torch.bool)
+        mask_b[0, :n0] = True
+        mask_b[1, :7] = True
+        mask_b[2, :] = True
+
+        lbl_sample0 = torch.full(
+            (batch_size, seq_len), MLM_IGNORE_INDEX, dtype=torch.long
+        )
+        lbl_sample0[0, :n0] = ids_a[0, :n0]
+
+        for use_ckpt in (False, True):
+            if use_ckpt:
+                model.gradient_checkpointing_enable(
+                    gradient_checkpointing_kwargs={"use_reentrant": False}
+                )
+            else:
+                model.gradient_checkpointing_disable()
+            model.train(use_ckpt)
+            logits_a, loss_a, grads_a = _run_and_capture(ids_a, mask_a, lbl_sample0)
+            logits_b, loss_b, grads_b = _run_and_capture(ids_b, mask_b, lbl_sample0)
+
+            assert torch.equal(logits_a[0, :n0], logits_b[0, :n0])
+            ce_a = F.cross_entropy(
+                logits_a[0, :n0].float(), lbl_sample0[0, :n0], reduction="none"
+            )
+            ce_b = F.cross_entropy(
+                logits_b[0, :n0].float(), lbl_sample0[0, :n0], reduction="none"
+            )
+            assert torch.equal(ce_a, ce_b)
+            assert torch.equal(loss_a, loss_b)
+            for name, g_a in grads_a.items():
+                assert torch.equal(grads_b[name], g_a), (
+                    f"grad diff on {name} (ckpt={use_ckpt})"
+                )
+    finally:
+        torch.use_deterministic_algorithms(prev_det)
+
+
+def test_bimamba_moe_varying_padded_length_invariance_fp32() -> None:
+    torch = pytest.importorskip("torch")
+    pytest.importorskip("transformers")
+    from marin_dna.models.bimamba_moe.configuration_bimamba_moe import BiMamba2MoeConfig
+    from marin_dna.models.bimamba_moe.modeling_bimamba_moe import BiMamba2MoeForMaskedLM
+
+    spec = BiMamba2MoeSpec(
+        vocab_size=64,
+        hidden_size=32,
+        num_hidden_layers=2,
+        num_heads=2,
+        head_dim=32,
+        expand=2,
+        d_state=8,
+        ngroups=1,
+        d_conv=4,
+        chunk_size=16,
+        num_experts=4,
+        num_experts_per_token=2,
+        moe_intermediate_size=32,
+        shared_expert_intermediate_size=32,
+    )
+    torch.manual_seed(202)
+    model = BiMamba2MoeForMaskedLM(BiMamba2MoeConfig.from_spec(spec))
+    with torch.no_grad():
+        for layer in model.model.layers:
+            assert layer.mamba_fwd.conv1d.bias is not None
+            assert layer.mamba_rev.conv1d.bias is not None
+            layer.mamba_fwd.conv1d.bias.normal_(mean=0.0, std=0.25)
+            layer.mamba_rev.conv1d.bias.normal_(mean=0.0, std=0.25)
+
+    n_valid = 19
+    base_ids = torch.randint(5, 10, (1, n_valid), dtype=torch.long)
+    base_lbl = base_ids.clone()
+
+    model.zero_grad(set_to_none=True)
+    ref_out = model(base_ids, attention_mask=None, labels=base_lbl, return_dict=True)
+    assert ref_out.loss is not None
+    ref_out.loss.backward()
+    ref_logits = ref_out.logits.detach().clone()
+    ref_loss = ref_out.loss.detach().clone()
+    ref_grads = {
+        n: p.grad.detach().clone()
+        for n, p in model.named_parameters()
+        if p.grad is not None
+    }
+
+    for padded_len in (24, 32, 64):
+        pad_ids = torch.full((1, padded_len), PAD_TOKEN_ID, dtype=torch.long)
+        pad_ids[:, :n_valid] = base_ids
+        pad_lbl = torch.full((1, padded_len), MLM_IGNORE_INDEX, dtype=torch.long)
+        pad_lbl[:, :n_valid] = base_lbl
+        pad_mask = torch.zeros((1, padded_len), dtype=torch.bool)
+        pad_mask[:, :n_valid] = True
+
+        model.zero_grad(set_to_none=True)
+        out = model(pad_ids, attention_mask=pad_mask, labels=pad_lbl, return_dict=True)
+        assert out.loss is not None
+        out.loss.backward()
+
+        torch.testing.assert_close(
+            out.logits[:, :n_valid].detach(), ref_logits, atol=1e-5, rtol=1e-5
+        )
+        torch.testing.assert_close(out.loss.detach(), ref_loss, atol=1e-5, rtol=1e-5)
+        for name, g_ref in ref_grads.items():
+            param = dict(model.named_parameters())[name]
+            assert param.grad is not None
+            torch.testing.assert_close(param.grad, g_ref, atol=1e-5, rtol=1e-5)
+
+    # Also verify promoter-scale 600 bp window at chunk_size=128 across P in {600, 640, 1024}.
+    spec_128 = BiMamba2MoeSpec(
+        vocab_size=64,
+        hidden_size=32,
+        num_hidden_layers=2,
+        num_heads=2,
+        head_dim=32,
+        expand=2,
+        d_state=8,
+        ngroups=1,
+        d_conv=4,
+        chunk_size=128,
+        num_experts=4,
+        num_experts_per_token=2,
+        moe_intermediate_size=32,
+        shared_expert_intermediate_size=32,
+    )
+    torch.manual_seed(303)
+    model_128 = BiMamba2MoeForMaskedLM(BiMamba2MoeConfig.from_spec(spec_128))
+    model_128.eval()
+    with torch.no_grad():
+        for layer in model_128.model.layers:
+            assert layer.mamba_fwd.conv1d.bias is not None
+            assert layer.mamba_rev.conv1d.bias is not None
+            layer.mamba_fwd.conv1d.bias.normal_(mean=0.0, std=0.25)
+            layer.mamba_rev.conv1d.bias.normal_(mean=0.0, std=0.25)
+
+        ids_600 = torch.randint(5, 10, (1, 600), dtype=torch.long)
+        lbl_600 = ids_600.clone()
+        out_600 = model_128(
+            ids_600, attention_mask=None, labels=lbl_600, return_dict=True
+        )
+        assert out_600.loss is not None
+        for padded_len in (640, 1024):
+            p_ids = torch.full((1, padded_len), PAD_TOKEN_ID, dtype=torch.long)
+            p_ids[:, :600] = ids_600
+            p_lbl = torch.full((1, padded_len), MLM_IGNORE_INDEX, dtype=torch.long)
+            p_lbl[:, :600] = lbl_600
+            p_mask = torch.zeros((1, padded_len), dtype=torch.bool)
+            p_mask[:, :600] = True
+            p_out = model_128(
+                p_ids, attention_mask=p_mask, labels=p_lbl, return_dict=True
+            )
+            assert p_out.loss is not None
+            torch.testing.assert_close(
+                p_out.logits[:, :600], out_600.logits, atol=1e-5, rtol=1e-5
+            )
+            torch.testing.assert_close(p_out.loss, out_600.loss, atol=1e-5, rtol=1e-5)

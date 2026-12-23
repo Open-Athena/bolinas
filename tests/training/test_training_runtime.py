@@ -4303,8 +4303,8 @@ def test_shared_row_group_store_concurrent_ram_eviction_no_use_after_close(
         store.close()
 
 
-def _cp2_chunk128_val_worker(
-    rank: int, port: int, val_root: str, out_file: str
+def _cp_chunk128_val_worker(
+    rank: int, cp_size: int, port: int, val_root: str, out_file: str
 ) -> None:
     import torch
     import torch.distributed as dist
@@ -4323,12 +4323,12 @@ def _cp2_chunk128_val_worker(
 
     os.environ["MASTER_ADDR"] = "127.0.0.1"
     os.environ["MASTER_PORT"] = str(port)
-    dist.init_process_group("gloo", rank=rank, world_size=2)
+    dist.init_process_group("gloo", rank=rank, world_size=cp_size)
     try:
         spec = BiMamba2MoeSpec(
             vocab_size=64,
             hidden_size=32,
-            num_hidden_layers=1,
+            num_hidden_layers=2,
             num_heads=2,
             head_dim=32,
             expand=2,
@@ -4341,9 +4341,17 @@ def _cp2_chunk128_val_worker(
             moe_intermediate_size=32,
             shared_expert_intermediate_size=32,
         )
-        mesh = build_parallel_mesh(ParallelConfig(dp=1, cp=2, ep=1), device_type="cpu")
+        mesh = build_parallel_mesh(
+            ParallelConfig(dp=1, cp=cp_size, ep=1), device_type="cpu"
+        )
         torch.manual_seed(91)
         model = BiMamba2MoeForMaskedLM(BiMamba2MoeConfig.from_spec(spec))
+        with torch.no_grad():
+            for layer in model.model.layers:
+                assert layer.mamba_fwd.conv1d.bias is not None
+                assert layer.mamba_rev.conv1d.bias is not None
+                layer.mamba_fwd.conv1d.bias.normal_(mean=0.0, std=0.25)
+                layer.mamba_rev.conv1d.bias.normal_(mean=0.0, std=0.25)
         apply_fsdp2(model, mesh, param_dtype=torch.float32, reduce_dtype=torch.float32)
         rt = BiMamba2MoeRuntime(
             model, block_ops=ReferenceBlockOps(), parallel_mesh=mesh
@@ -4378,7 +4386,7 @@ def _cp2_chunk128_val_worker(
         dist.destroy_process_group()
 
 
-def test_decontaminated_validation_cp1_vs_cp2_exact_parity_at_chunk128(
+def test_decontaminated_validation_cp1_vs_cp2_cp3_exact_parity_at_chunk128(
     tmp_path: Path,
 ) -> None:
     torch = pytest.importorskip("torch")
@@ -4397,16 +4405,15 @@ def test_decontaminated_validation_cp1_vs_cp2_exact_parity_at_chunk128(
     )
     from marin_dna.training.validation_config import ValidationConfig
 
-    # Verify padded lengths are identical across cp=1, 2, 4, 8 at chunk_size=128
-    # for both short (<= 128 bp) and full 8,000 bp windows.
-    for bp in (96, 128, 600, 3000, 8000):
-        lens = {
-            padded_length_for_window(
-                bp, align=eval_alignment_for_model(chunk_size=128, cp_size=cp)
-            )
-            for cp in (1, 2, 4, 8)
-        }
-        assert len(lens) == 1, f"CP-dependent padded_len for bp={bp}: {lens}"
+    # With simplified chunk_size * cp_size alignment, a 100 bp window pads to distinct
+    # bucket lengths across cp=1 (128), cp=2 (256), and cp=3 (384), yet valid-prefix
+    # reversal guarantees exact cross-CP parity.
+    assert [
+        padded_length_for_window(
+            100, align=eval_alignment_for_model(chunk_size=128, cp_size=cp)
+        )
+        for cp in (1, 2, 3)
+    ] == [128, 256, 384]
 
     val_root = tmp_path / "val_cp"
     euk_dir = val_root / "data" / "stratum=eukaryotic_genic_windows"
@@ -4430,7 +4437,7 @@ def test_decontaminated_validation_cp1_vs_cp2_exact_parity_at_chunk128(
     spec = BiMamba2MoeSpec(
         vocab_size=64,
         hidden_size=32,
-        num_hidden_layers=1,
+        num_hidden_layers=2,
         num_heads=2,
         head_dim=32,
         expand=2,
@@ -4445,6 +4452,12 @@ def test_decontaminated_validation_cp1_vs_cp2_exact_parity_at_chunk128(
     )
     torch.manual_seed(91)
     model_cp1 = BiMamba2MoeForMaskedLM(BiMamba2MoeConfig.from_spec(spec))
+    with torch.no_grad():
+        for layer in model_cp1.model.layers:
+            assert layer.mamba_fwd.conv1d.bias is not None
+            assert layer.mamba_rev.conv1d.bias is not None
+            layer.mamba_fwd.conv1d.bias.normal_(mean=0.0, std=0.25)
+            layer.mamba_rev.conv1d.bias.normal_(mean=0.0, std=0.25)
     rt_cp1 = BiMamba2MoeRuntime(model_cp1)
     ds = load_decontaminated_validation_dataset(
         ValidationConfig(
@@ -4471,26 +4484,27 @@ def test_decontaminated_validation_cp1_vs_cp2_exact_parity_at_chunk128(
     )
     assert ticks_cp1 == 2
 
-    out_cp2 = tmp_path / "cp2_val.pt"
-    mp.spawn(
-        _cp2_chunk128_val_worker,
-        args=(_free_tcp_port(), str(val_root), str(out_cp2)),
-        nprocs=2,
-        join=True,
-    )
-    payload_cp2 = torch.load(out_cp2, weights_only=False)
-    rep_cp2 = payload_cp2["report"]
-    assert payload_cp2["ticks"] == 2
-    assert rep_cp2.phase1_loss == pytest.approx(rep_cp1.phase1_loss, abs=1e-5)
-    assert rep_cp2.phase1_loss_unweighted == pytest.approx(
-        rep_cp1.phase1_loss_unweighted, abs=1e-5
-    )
-    assert rep_cp2.tier_loss["novel"] == pytest.approx(
-        rep_cp1.tier_loss["novel"], abs=1e-5
-    )
-    assert rep_cp2.tier_loss["homologous"] == pytest.approx(
-        rep_cp1.tier_loss["homologous"], abs=1e-5
-    )
+    for cp_size in (2, 3):
+        out_cp = tmp_path / f"cp{cp_size}_val.pt"
+        mp.spawn(
+            _cp_chunk128_val_worker,
+            args=(cp_size, _free_tcp_port(), str(val_root), str(out_cp)),
+            nprocs=cp_size,
+            join=True,
+        )
+        payload_cp = torch.load(out_cp, weights_only=False)
+        rep_cp = payload_cp["report"]
+        assert payload_cp["ticks"] == 2
+        assert rep_cp.phase1_loss == pytest.approx(rep_cp1.phase1_loss, abs=1e-5)
+        assert rep_cp.phase1_loss_unweighted == pytest.approx(
+            rep_cp1.phase1_loss_unweighted, abs=1e-5
+        )
+        assert rep_cp.tier_loss["novel"] == pytest.approx(
+            rep_cp1.tier_loss["novel"], abs=1e-5
+        )
+        assert rep_cp.tier_loss["homologous"] == pytest.approx(
+            rep_cp1.tier_loss["homologous"], abs=1e-5
+        )
 
 
 def test_temporary_model_weights_restores_on_mid_copy_error_and_avoids_all_cuda_rng(
@@ -4541,23 +4555,22 @@ def test_cp_chunk_divisibility_guards_across_validation_trainer_and_engine(
         padded_length_for_window,
     )
 
-    # 1. Validation alignment must be divisible by chunk_size * cp_size for EVERY cp_size,
-    # while remaining identical (1024) across standard power-of-two cp <= 8.
+    # 1. Validation alignment simplifies to chunk_size * cp_size while preserving
+    # divisibility and power-of-two length bucketing for every cp_size >= 1.
     for chunk_size in (64, 128):
         for cp in (1, 2, 3, 4, 5, 6, 7, 8, 12, 16):
             align = eval_alignment_for_model(chunk_size=chunk_size, cp_size=cp)
             step = chunk_size * cp
-            assert align % step == 0, f"align={align} not divisible by {step}"
+            assert align == step, f"align={align} != {step}"
             for bp in (96, 600, 1024, 3000, 8000):
                 p_len = padded_length_for_window(bp, align=align)
                 assert p_len >= bp
                 assert p_len % step == 0, f"p_len={p_len} not divisible by {step}"
 
-    assert {
-        eval_alignment_for_model(chunk_size=128, cp_size=cp) for cp in (1, 2, 4, 8)
-    } == {1024}
-    assert eval_alignment_for_model(chunk_size=128, cp_size=3) == 1152
-    assert eval_alignment_for_model(chunk_size=128, cp_size=6) == 1536
+    assert padded_length_for_window(96, align=128) == 128
+    assert padded_length_for_window(200, align=128) == 256
+    assert padded_length_for_window(600, align=128) == 1024
+    assert padded_length_for_window(8000, align=128) == 8192
 
     # 2. TrainRunConfig rejects seq_len not divisible by cp or cp * chunk_size when cp > 1,
     # while still allowing cp=1 with arbitrary positive seq_len.

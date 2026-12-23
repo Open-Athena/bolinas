@@ -117,27 +117,18 @@ def validation_window_seed(eval_seed: int, window_id: int) -> int:
 
 
 def eval_alignment_for_model(*, chunk_size: int, cp_size: int) -> int:
-    """Return a validation sequence alignment divisible by ``chunk_size * cp_size``.
+    """Return the minimum validation sequence alignment ``chunk_size * cp_size``.
 
-    Note on cross-CP parity: ``BiMamba2MoeBlock`` currently runs ``mamba_rev`` across
-    right-padded positions without zeroing padding state, so padded bucket length can
-    slightly affect logits near the 3' end of short windows. Using ``baseline =
-    min(8192, chunk_size * 8)`` keeps padded lengths identical across all ``cp_size``
-    dividing ``baseline // chunk_size`` (e.g. ``cp in {1, 2, 4, 8}`` at
-    ``chunk_size=128``). Other ``cp_size`` values (such as non-power-of-two ``3, 6``
-    or ``cp > 8``) round up to a multiple of ``chunk_size * cp_size`` so every base is
-    covered and per-rank SSD slices stay chunk-aligned, though their bucket lengths
-    differ from the ``cp <= 8`` power-of-two baseline.
+    With valid-prefix reversal isolating trailing ``<pad>`` tokens at the causal tail of
+    both forward and reverse Mamba-2 branches, validation loss is invariant to padded
+    bucket length across arbitrary ``cp_size >= 1``. Aligning to ``chunk_size * cp_size``
+    keeps every rank's local SSD slice chunk-aligned without pinning a cross-CP floor.
     """
     if chunk_size <= 0 or cp_size <= 0:
         raise ValueError(
             f"chunk_size and cp_size must be positive, got chunk_size={chunk_size}, cp_size={cp_size}"
         )
-    step = chunk_size * cp_size
-    baseline = min(8192, chunk_size * 8)
-    if baseline % step == 0:
-        return baseline
-    return ((baseline + step - 1) // step) * step
+    return chunk_size * cp_size
 
 
 def padded_length_for_window(bp: int, *, align: int) -> int:
