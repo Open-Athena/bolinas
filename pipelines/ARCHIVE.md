@@ -6,6 +6,15 @@ Inspect any entry: `git fetch origin <ref> && git show <ref>:<path>`
 
 ---
 
+## issue-633 · Bi-Mamba-2 MoE training sanity checks
+
+- **Ref:** `refs/archive/issue-633` · **Commit:** [`7981920f`](https://github.com/Open-Athena/marin-dna/tree/7981920f3be83e3449dc8ca3781af6b9c06f7836/pipelines/issue-633) · **PR:** `#634` · **Path:** `pipelines/issue-633/`
+- **Scope:** Pure-Secondary 14-check behavioral and plumbing sanity audit on unmodified `mdna2` (`d=384, L=4`, 1× H100 BF16 Triton, `phase1-300b-8k-v1` + full `35,399`-window `opengenome2-phase1-decontam-v1`, `#626`-calibrated `muonh_lr=0.002768`, `adam_lr=0.000639`, zero `src/` edits, frozen thresholds). Scored `11/14 PASS` and `3/14 FAIL` (`2.1`, `3.1`, `3.2`) with causal root-cause diagnostics.
+- **Outputs:** Zero permanent checkpoints (`tmp/ttl=1d/` disposable scratch only); canonical Option A1 receipts + preserved `baseline_v1`/`baseline_v2` archives under `pipelines/issue-633/evidence/`.
+- **Implementation:** Self-contained Iris 1× H100 harness (`sanity_checks`) using `BackendConfig(ssd=TRITON, moe=GROUPED_MM, conv=TRITON)` and live `sync_qb_biases`, covering `1,000`-step `MuonH`, `AdamH`, and frozen-router runs plus synthetic directional/inter-chunk probes (`L=4` and `L=1`), 1/3/6-mer Markov baselines, mirrored-mask RC evaluation, and mixed-case softmask overfit tests.
+- **Quirks & gotchas:** Unconstrained plain-Adam `router.weight` + undamped 1-step-lag QB (`update_qb_bias`) drives early `31–44×` load spikes and tail `bias_std ~ 1.9–2.7` (`MuonH` max load `3.685`, `AdamH` `12.586`) vs. `bias_std=0.370` when `router.weight` is frozen; at `1,000` steps (`262M` tokens) learned QB improves `9/9` strata (`-0.000659` nats vs. `-0.002` bar); multi-layer (`L=4`) synthetic directional probes learn cross-layer ping-pong, and single-layer (`L=1`) test-time zeroing without branch dropout induces residual DC shift (`73.44%` intact on left).
+- **Verification:** `ruff`, `mypy` (10 pipeline + 45 root files), root `pytest` (`135 passed, 74 skipped`), pipeline `pytest` (`18 passed`); exact receipts in `pipelines/issue-633/evidence/{scorecard,check_*,run_*,diag_2_1_ablation}.json`.
+
 ## issue-636 · Pre-packed 8k OpenGenome2 Phase 1 dataset and sequential streaming
 
 - **Ref:** `refs/archive/issue-636` · **Commit:** [`26a619f4`](https://github.com/Open-Athena/marin-dna/tree/26a619f4b1a55e5562c22accddaacc604dfa2c0d/pipelines/issue-636) · **PR:** `#637` · **Path:** `pipelines/issue-636/`
