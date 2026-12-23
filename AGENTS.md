@@ -14,7 +14,7 @@
 
 ## Publishing
 
-- A PR description is the squash-merge commit message. Keep every fact a future reader needs to understand the behavior and rationale, including measured results and caveats, and link extended history to an issue or source artifact.
+- A PR description is the squash-merge commit message. Keep every fact a future reader needs to understand the behavior and rationale, including measured results and caveats, and link extended history to an issue or source artifact. Link inline GitHub issue and PR references with explicit Markdown links (for example, `[#123](https://github.com/org/repo/issues/123)`) so they stay compact and clickable without triggering GitHub's full-title chip expansion; reserve bare `#123` references for standalone header lines like `Issue:` or `Depends on:`.
 - Review the exact text before publishing. Do not publish raw implementation notes, test narration, prompt-shaped headings, emoji, or claims that use emphasis in place of evidence.
 - Never credit yourself in commits, issues, or PR bodies: no `Co-Authored-By` trailer, no tool branding, no agent attribution.
 
