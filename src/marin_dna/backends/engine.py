@@ -141,6 +141,14 @@ class BackendExecutionHooks:
         initial_states: torch.Tensor | None,
         return_final_states: bool,
     ) -> torch.Tensor | tuple[torch.Tensor, torch.Tensor]:
+        if return_final_states and x.shape[1] % chunk_size != 0:
+            # Both reference and Triton chunked SSD zero-pad trailing partial chunks
+            # before applying softplus(dt + dt_bias), which decays final_states across
+            # phantom padded positions and corrupts inter-rank CP state handoff.
+            raise ValueError(
+                f"ssd_scan with return_final_states=True requires local sequence length "
+                f"({x.shape[1]}) to be divisible by chunk_size ({chunk_size})"
+            )
         return self.block_ops.ssd_scan(
             x,
             dt,

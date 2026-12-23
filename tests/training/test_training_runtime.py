@@ -4525,3 +4525,113 @@ def test_temporary_model_weights_restores_on_mid_copy_error_and_avoids_all_cuda_
 
     assert torch.equal(model[0].weight, orig_w0)
     assert torch.equal(model[1].weight, orig_w1)
+
+
+def test_cp_chunk_divisibility_guards_across_validation_trainer_and_engine(
+    tmp_path: Path,
+) -> None:
+    torch = pytest.importorskip("torch")
+    from marin_dna.backends.distributed import ParallelConfig
+    from marin_dna.backends.engine import BackendExecutionHooks
+    from marin_dna.backends.ops import ReferenceBlockOps
+    from marin_dna.models.bimamba_moe.spec import BiMamba2MoeSpec
+    from marin_dna.training.trainer import TrainRunConfig
+    from marin_dna.training.validation import (
+        eval_alignment_for_model,
+        padded_length_for_window,
+    )
+
+    # 1. Validation alignment must be divisible by chunk_size * cp_size for EVERY cp_size,
+    # while remaining identical (1024) across standard power-of-two cp <= 8.
+    for chunk_size in (64, 128):
+        for cp in (1, 2, 3, 4, 5, 6, 7, 8, 12, 16):
+            align = eval_alignment_for_model(chunk_size=chunk_size, cp_size=cp)
+            step = chunk_size * cp
+            assert align % step == 0, f"align={align} not divisible by {step}"
+            for bp in (96, 600, 1024, 3000, 8000):
+                p_len = padded_length_for_window(bp, align=align)
+                assert p_len >= bp
+                assert p_len % step == 0, f"p_len={p_len} not divisible by {step}"
+
+    assert {
+        eval_alignment_for_model(chunk_size=128, cp_size=cp) for cp in (1, 2, 4, 8)
+    } == {1024}
+    assert eval_alignment_for_model(chunk_size=128, cp_size=3) == 1152
+    assert eval_alignment_for_model(chunk_size=128, cp_size=6) == 1536
+
+    # 2. TrainRunConfig rejects seq_len not divisible by cp or cp * chunk_size when cp > 1,
+    # while still allowing cp=1 with arbitrary positive seq_len.
+    spec = BiMamba2MoeSpec(
+        vocab_size=64,
+        hidden_size=32,
+        num_hidden_layers=1,
+        num_heads=2,
+        head_dim=32,
+        expand=2,
+        d_state=8,
+        ngroups=1,
+        d_conv=4,
+        chunk_size=128,
+        num_experts=4,
+        num_experts_per_token=2,
+        moe_intermediate_size=32,
+        shared_expert_intermediate_size=32,
+    )
+    ok_cp1 = TrainRunConfig(
+        model_spec=spec,
+        data_prefix=str(tmp_path),
+        metrics_path=tmp_path / "m.jsonl",
+        parallel=ParallelConfig(dp=1, cp=1, ep=1),
+        seq_len=96,
+    )
+    assert ok_cp1.seq_len == 96
+
+    ok_cp3 = TrainRunConfig(
+        model_spec=spec,
+        data_prefix=str(tmp_path),
+        metrics_path=tmp_path / "m.jsonl",
+        parallel=ParallelConfig(dp=1, cp=3, ep=1),
+        seq_len=768,
+    )
+    assert ok_cp3.seq_len == 768
+
+    with pytest.raises(ValueError, match="must be divisible by cp"):
+        TrainRunConfig(
+            model_spec=spec,
+            data_prefix=str(tmp_path),
+            metrics_path=tmp_path / "m.jsonl",
+            parallel=ParallelConfig(dp=1, cp=3, ep=1),
+            seq_len=1024,
+        )
+
+    with pytest.raises(ValueError, match="must be divisible by model_spec.chunk_size"):
+        TrainRunConfig(
+            model_spec=spec,
+            data_prefix=str(tmp_path),
+            metrics_path=tmp_path / "m.jsonl",
+            parallel=ParallelConfig(dp=1, cp=3, ep=1),
+            seq_len=300,
+        )
+
+    # 3. Runtime ssd_scan guards against return_final_states=True on partial chunks.
+    hooks = BackendExecutionHooks(ReferenceBlockOps(), parallel_mesh=None)
+    x = torch.zeros(1, 100, 2, 32)
+    dt = torch.zeros(1, 100, 2)
+    A = -torch.ones(2)
+    B = torch.zeros(1, 100, 1, 8)
+    C = torch.zeros(1, 100, 1, 8)
+    dt_bias = torch.zeros(2)
+    D = torch.ones(2)
+    with pytest.raises(ValueError, match="return_final_states=True requires"):
+        hooks.ssd_scan(
+            x,
+            dt,
+            A,
+            B,
+            C,
+            chunk_size=128,
+            dt_bias=dt_bias,
+            D=D,
+            initial_states=None,
+            return_final_states=True,
+        )
