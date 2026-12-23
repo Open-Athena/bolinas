@@ -1,0 +1,65 @@
+{
+  "uv_lock_with_marin_dna": {
+    "base": "refs/archive/issue-626:pipelines/issue-626/pyproject.toml",
+    "added": "botorch>=0.16.0",
+    "resolved": {
+      "botorch": "0.19.0",
+      "gpytorch": "1.15.2",
+      "linear-operator": "0.6.2",
+      "torch": "2.16.0+cu132"
+    },
+    "packages_total": 172,
+    "resolve_ms": 473,
+    "conflicts": 0
+  },
+  "qlognei_vs_kb_logei": {
+    "qlognei_64_128_pending": "Repeated scipy L-BFGS ABNORMAL line-search failures; >60s stalls per batch",
+    "kb_logei_condition_on_observations": "0.012s to condition on 64 pending; 0.15-0.26s per candidate; 0 warnings"
+  },
+  "capped_vs_uncapped_256_trials": {
+    "sobol_256": {
+      "regret_nats": 0.00151,
+      "fails": 12
+    },
+    "kb_logei_uncapped": {
+      "regret_nats": 0.00091,
+      "fails": 5,
+      "fit_err": 0,
+      "acq_warn": 0,
+      "total_bo_s": 108.9
+    },
+    "kb_logei_cap_0.15": {
+      "regret_nats": 0.00025,
+      "fails": 5,
+      "fit_err": 0,
+      "acq_warn": 0,
+      "total_bo_s": 97.1
+    }
+  },
+  "corner_cases_oa_dev_3_2cpu": {
+    "peak_N512_128pend_q16": {
+      "fit_s": 1.81,
+      "acq_s": 1.38,
+      "warn": 0,
+      "finite": true,
+      "rss_mb": 568
+    },
+    "exact_and_1e12_near_dupes": {
+      "fit_s": 0.62,
+      "acq_s": 0.38,
+      "warn": 0,
+      "finite": true
+    },
+    "extreme_81pct_fails_3_valid": {
+      "fit_s": 0.14,
+      "acq_s": 0.51,
+      "warn": 0,
+      "finite": true
+    },
+    "7d_transform_roundtrip_max_err": 1.89e-15
+  },
+  "coreweave_jobs": {
+    "power_study_64_sweeps": "/eczech/mdna-exp628-botorch-power-sim",
+    "fix_study_32_sweeps": "/eczech/mdna-exp628-botorch-fix-sim-v2"
+  }
+}
