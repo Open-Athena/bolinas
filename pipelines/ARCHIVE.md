@@ -6,6 +6,15 @@ Inspect any entry: `git fetch origin <ref> && git show <ref>:<path>`
 
 ---
 
+## issue-638 · BoTorch 7D parameter recovery simulation for #628
+
+- **Ref:** `refs/archive/issue-638` · **Commit:** [`41e90f41`](https://github.com/Open-Athena/marin-dna/tree/41e90f41429601b439e19a14e42aed90e5e679a7/pipelines/issue-638) · **PR:** `#639` · **Path:** `pipelines/issue-638/`
+- **Scope:** CPU-only simulation study (96 full 7D async sweeps across 16 primary scenarios + 8 failure-handling comparisons, 4 random ground-truth optima each) calibrated to `#627`'s `d = 384` DNA MLM loss curvature, asymmetric WSM high-LR wall, and paired SE (`~5e-5` nats) to validate BoTorch trial budget, 64- vs. 128-slot concurrency, and degradation limits before `#628`.
+- **Outputs:** Structured receipts (`evidence/{cw_power_summary,cw_fix_summary,corner_cases}.json`) and 2 SVG summary figures (`assets/{fig1_power_and_recovery,fig2_stress_and_feasibility_fix}.svg`); zero GPU compute or persistent object storage used.
+- **Implementation:** Self-contained CPU `botorch==0.19.0` / `gpytorch==1.15.2` / `torch==2.16.0+cpu` simulator (`power_study.py`, `fix_test.py`, `plots.py`, `uv.lock`) executed on 32-CPU CoreWeave Iris batch jobs (`/eczech/mdna-exp628-botorch-power-sim`, `/eczech/mdna-exp628-botorch-fix-sim-v2`) plus CUDA lockfile compatibility and corner-case checks.
+- **Quirks & gotchas:** Joint MC `qLogNoisyExpectedImprovement(..., X_pending=64..128)` throws repeated `scipy` L-BFGS `ABNORMAL` line-search failures and stalls `>60s`; flat Kriging Believer (`gp.condition_on_observations` from base GP) + analytic `LogExpectedImprovement` runs in `<2s` at `N=512+128` pending with `0` warnings; folding NaN failures into a single loss GP at `best + 0.17` causes 145x worse GP regret (`0.01159` vs `0.00008` nats) under 35% failure cliffs (fixed by decoupled valid-only Outcome GP capped at `best + 0.08` + binary Feasibility GP `log EI + log P(valid)`); rolling `ms/step` straggler detection (~10 min) avoids 5h full-trial watchdog stalls.
+- **Verification:** `uv lock --python 3.13` with `#626`'s CUDA lockfile (`0` conflicts, 172 packages); peak `N=512+128` pending, exact/`1e-12` duplicates, 81% failure rate, and 7D transform round-trip (`1.89e-15`) all `0` warnings; exact receipts in `pipelines/issue-638/evidence/`.
+
 ## issue-633 · Bi-Mamba-2 MoE training sanity checks
 
 - **Ref:** `refs/archive/issue-633` · **Commit:** [`7981920f`](https://github.com/Open-Athena/marin-dna/tree/7981920f3be83e3449dc8ca3781af6b9c06f7836/pipelines/issue-633) · **PR:** `#634` · **Path:** `pipelines/issue-633/`
