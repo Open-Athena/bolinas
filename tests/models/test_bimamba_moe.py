@@ -155,6 +155,36 @@ def test_scaling_heuristic_v0_medium_is_deterministic_and_matches_layer_rule() -
     assert rec_a.train_config.muonh_lr == pytest.approx(
         (13.0 / 3.0) * rec_a.train_config.adam_lr
     )
+    assert rec_a.train_config.lr_schedule == "wsm"
+    assert rec_a.train_config.warmup_steps > 0
+    assert rec_a.train_config.decay_steps is None
+    assert rec_a.train_config.decay_curve is None
+    assert rec_a.train_config.min_lr_ratio is None
+
+    wsd_rec = ScalingHeuristic(
+        lr_schedule="wsd", decay_fraction=0.1, decay_curve="1-sqrt"
+    ).recommend(target_flops=3.49e19, hidden_size=1024, seq_len=8192)
+    assert wsd_rec.train_config.lr_schedule == "wsd"
+    assert wsd_rec.train_config.decay_curve == "1-sqrt"
+    assert wsd_rec.train_config.min_lr_ratio == pytest.approx(0.05)
+    assert wsd_rec.train_config.decay_steps is not None
+    assert (
+        wsd_rec.train_config.warmup_steps + wsd_rec.train_config.decay_steps
+        <= wsd_rec.train_config.num_steps
+    )
+    with pytest.raises(ValueError, match="lr_schedule"):
+        ScalingHeuristic(lr_schedule="cosine")
+    with pytest.raises(ValueError, match="WSM schedule"):
+        ScalingHeuristic(lr_schedule="wsm", min_lr_ratio=0.05)
+    with pytest.raises(ValueError, match="warmup_fraction"):
+        ScalingHeuristic(warmup_fraction=float("nan"))
+    # Tiny-budget 1-step WSD recommendation keeps warmup_steps + decay_steps <= num_steps.
+    one_step_wsd = ScalingHeuristic(
+        lr_schedule="wsd", warmup_fraction=0.01, decay_fraction=0.1
+    ).recommend(target_flops=1e12, hidden_size=256, seq_len=8192)
+    assert one_step_wsd.train_config.num_steps == 1
+    assert one_step_wsd.train_config.warmup_steps == 0
+    assert one_step_wsd.train_config.decay_steps == 1
 
 
 def _fixed_conv_backward_flop(

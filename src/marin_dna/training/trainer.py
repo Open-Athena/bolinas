@@ -2,7 +2,7 @@
 
 import hashlib
 import time
-from dataclasses import dataclass, field
+from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Any
 
@@ -49,6 +49,7 @@ from marin_dna.training.checkpointing import (
     StepHangWatchdog,
     TrainingStateful,
     load_dcp_checkpoint,
+    resolve_init_checkpoint,
     save_dcp_checkpoint,
     select_resume_checkpoint,
 )
@@ -56,11 +57,17 @@ from marin_dna.training.data import (
     PrefetchingParquetLoader,
     load_dataset_manifest,
 )
+from marin_dna.training.lr_schedule import (
+    LrScheduleConfig,
+    MergeWindowConfig,
+    lr_schedule_multiplier,
+    validate_schedule_and_merges,
+)
+from marin_dna.training.merging import WsmMergeManager
 from marin_dna.training.optimizers import (
     HyperballOptimizerConfig,
     MarinHyperballOptimizer,
     clip_grad_norm_distributed,
-    lr_schedule_multiplier,
 )
 from marin_dna.training.telemetry import (
     MetricsTracker,
@@ -87,9 +94,8 @@ class TrainRunConfig:
     global_batch_size: int = 8
     grad_accum_steps: int = 1
     total_steps: int = 100
-    warmup_fraction: float = 0.01
-    min_lr_ratio: float = 0.05
-    lr_schedule: str = "linear"
+    lr_schedule: LrScheduleConfig = field(default_factory=LrScheduleConfig)
+    merge_windows: tuple[MergeWindowConfig, ...] = ()
     seed: int = 42
     steps_per_shard: int = 1
     prefetch_workers: int = 4
@@ -112,6 +118,16 @@ class TrainRunConfig:
     git_sha: str = "unknown"
     gpu_type: str = "unknown"
     max_steps_this_invocation: int | None = None
+
+    def __post_init__(self) -> None:
+        if not isinstance(self.merge_windows, tuple):
+            object.__setattr__(self, "merge_windows", tuple(self.merge_windows))
+        validate_schedule_and_merges(
+            self.lr_schedule,
+            self.merge_windows,
+            total_steps=self.total_steps,
+            permanent_root=self.checkpoint.permanent_root,
+        )
 
 
 def _build_block_ops(cfg: BackendConfig) -> BlockOps:
@@ -473,7 +489,14 @@ def run_training(cfg: TrainRunConfig) -> dict[str, Any]:
     tracker: MetricsTracker | None = None
     loaded_commit: CheckpointCommit | None = None
     loaded_tier: CheckpointTier | None = None
+    loaded_checkpoint_step: int | None = None
+    loaded_from_init = False
     step_watchdog: StepHangWatchdog | None = None
+    merge_manager = (
+        WsmMergeManager(cfg.merge_windows, total_steps=cfg.total_steps)
+        if cfg.merge_windows
+        else None
+    )
 
     try:
         torch.manual_seed(cfg.seed)
@@ -514,6 +537,7 @@ def run_training(cfg: TrainRunConfig) -> dict[str, Any]:
             optimizer,
             parallel_mesh=parallel_mesh,
             global_num_experts=cfg.model_spec.num_experts,
+            merge_manager=merge_manager,
         )
 
         if cfg.checkpoint.is_enabled:
@@ -527,7 +551,25 @@ def run_training(cfg: TrainRunConfig) -> dict[str, Any]:
                 selection = select_resume_checkpoint(cfg.checkpoint)
             if selection is not None:
                 loaded_tier, loaded_commit = selection
-                load_dcp_checkpoint(stateful, loaded_commit)
+                load_dcp_checkpoint(stateful, loaded_commit, load_merge_state=True)
+                loaded_checkpoint_step = stateful.step
+
+        if loaded_commit is None and cfg.checkpoint.init_from is not None:
+            if dist.is_initialized():
+                init_box: list[CheckpointCommit | None] = [
+                    resolve_init_checkpoint(cfg.checkpoint.init_from)
+                    if rank == 0
+                    else None
+                ]
+                dist.broadcast_object_list(init_box, src=0, device=device)
+                init_commit = init_box[0]
+            else:
+                init_commit = resolve_init_checkpoint(cfg.checkpoint.init_from)
+            assert init_commit is not None
+            loaded_commit = init_commit
+            loaded_from_init = True
+            load_dcp_checkpoint(stateful, loaded_commit, load_merge_state=False)
+            loaded_checkpoint_step = stateful.step
         startup_watchdog.heartbeat()
 
         manifest_info = load_dataset_manifest(
@@ -566,6 +608,9 @@ def run_training(cfg: TrainRunConfig) -> dict[str, Any]:
             optimizer_name=cfg.optimizer.kind.value,
             seq_len=cfg.seq_len,
             global_batch_tokens=global_batch_tokens,
+            total_steps=cfg.total_steps,
+            lr_schedule=cfg.lr_schedule,
+            merge_windows=cfg.merge_windows,
             checkpoint=cfg.checkpoint,
             git_sha=cfg.git_sha,
             gpu_type=cfg.gpu_type,
@@ -613,6 +658,7 @@ def run_training(cfg: TrainRunConfig) -> dict[str, Any]:
     step_profile: list[dict[str, float]] = []
     replay_fingerprints: list[dict[str, Any]] = []
     post_scatter_fingerprints: list[dict[str, Any]] = []
+    merged_checkpoints: list[dict[str, Any]] = []
     preempted = False
     prof = cfg.collect_step_profile
 
@@ -678,9 +724,7 @@ def run_training(cfg: TrainRunConfig) -> dict[str, Any]:
             lr_mult = lr_schedule_multiplier(
                 step,
                 total_steps=cfg.total_steps,
-                warmup_fraction=cfg.warmup_fraction,
-                min_lr_ratio=cfg.min_lr_ratio,
-                schedule=cfg.lr_schedule,
+                config=cfg.lr_schedule,
             )
             optimizer.set_lr_multiplier(lr_mult)
             optimizer.zero_grad(set_to_none=True)
@@ -877,6 +921,21 @@ def run_training(cfg: TrainRunConfig) -> dict[str, Any]:
                 tracker.log(step, metrics)
             step_history.append({"step": step, **metrics})
 
+            if merge_manager is not None:
+                assert cfg.checkpoint.permanent_root is not None
+                flushed_merges = merge_manager.on_step_end(
+                    step + 1,
+                    model=model,
+                    total_tokens=stateful.total_tokens,
+                    total_flops=stateful.total_flops,
+                    permanent_root=cfg.checkpoint.permanent_root,
+                    git_sha=cfg.git_sha,
+                    rank=rank,
+                    parallel_mesh=parallel_mesh,
+                    global_num_experts=cfg.model_spec.num_experts,
+                )
+                merged_checkpoints.extend(asdict(c) for c in flushed_merges)
+
             should_preempt = preempt.is_triggered(distributed=dist.is_initialized())
             target_tier = plan_step_checkpoint_tier(
                 cfg.checkpoint,
@@ -924,11 +983,13 @@ def run_training(cfg: TrainRunConfig) -> dict[str, Any]:
     return {
         "final_step": stateful.step,
         "start_step": start_step,
-        "loaded_checkpoint_step": loaded_commit.step if loaded_commit else None,
+        "loaded_checkpoint_step": loaded_checkpoint_step,
         "loaded_checkpoint_uri": loaded_commit.checkpoint_uri
         if loaded_commit
         else None,
         "loaded_checkpoint_tier": loaded_tier.value if loaded_tier else None,
+        "loaded_from_init": loaded_from_init,
+        "merged_checkpoints": merged_checkpoints,
         "total_tokens": stateful.total_tokens,
         "total_flops": stateful.total_flops,
         "preempted": preempted,

@@ -14,7 +14,7 @@ import time
 from collections.abc import Callable
 from dataclasses import asdict, dataclass
 from pathlib import Path
-from typing import Any
+from typing import Any, Protocol
 
 import torch
 import torch.distributed as dist
@@ -26,6 +26,7 @@ from torch.distributed.checkpoint.state_dict import (
 )
 from torch.distributed.checkpoint.stateful import Stateful
 from torch.distributed.tensor import DTensor, Shard
+from torch.distributed.tensor._dtensor_spec import DTensorSpec, TensorMeta
 
 from marin_dna.backends.distributed import ParallelMesh
 from marin_dna.training.checkpoint_config import (
@@ -37,6 +38,29 @@ from marin_dna.training.optimizers import MarinHyperballOptimizer
 
 _STREAM_CHUNK_BYTES = 8 * 1024 * 1024
 _STEP_DIR_RE = re.compile(r"^step_(\d+)$")
+_WSM_MERGE_META_PREFIX = "app.wsm_merges."
+
+
+class MergeStateProvider(Protocol):
+    """Protocol connecting active WSM CPU merge accumulators to DCP checkpointing."""
+
+    def has_active_accumulators(self) -> bool: ...
+
+    def active_state_dict(
+        self, model_sd_template: dict[str, Any]
+    ) -> dict[str, Any]: ...
+
+    def prepare_load_state_dict(
+        self,
+        *,
+        step: int,
+        present_window_names: set[str],
+        model_sd_template: dict[str, Any],
+    ) -> dict[str, Any]: ...
+
+    def load_active_state_dict(
+        self, loaded_merges: dict[str, Any], *, step: int
+    ) -> None: ...
 
 
 @dataclass(frozen=True)
@@ -76,6 +100,53 @@ def _validate_uniform_ep_sharding(
         )
 
 
+def make_cpu_dtensor(
+    local_tensor: torch.Tensor,
+    *,
+    device_mesh: Any,
+    placements: tuple[Any, ...],
+    shape: tuple[int, ...],
+    stride: tuple[int, ...],
+) -> DTensor:
+    """Wrap a local CPU tensor into a DTensor without moving it onto GPU HBM."""
+    local_contig = local_tensor.contiguous()
+    if local_contig.device.type == "cpu" and device_mesh.device_type != "cpu":
+        # Construct CPU-offloaded DTensor directly so DCP serializes global shard
+        # coordinates without allocating GPU memory (mirrors PyTorch cpu_offload).
+        spec = DTensorSpec(
+            mesh=device_mesh,
+            placements=tuple(placements),
+            tensor_meta=TensorMeta(
+                shape=torch.Size(shape),
+                stride=tuple(stride),
+                dtype=local_contig.dtype,
+            ),
+        )
+        return DTensor(local_contig, spec, requires_grad=False)
+    return DTensor.from_local(
+        local_contig,
+        device_mesh,
+        list(placements),
+        shape=shape,
+        stride=stride,
+    )
+
+
+def build_dcp_tensor_like(
+    local_tensor: torch.Tensor, template: torch.Tensor
+) -> torch.Tensor:
+    """Wrap ``local_tensor`` with the same DTensor sharding metadata as ``template``."""
+    if isinstance(template, DTensor):
+        return make_cpu_dtensor(
+            local_tensor,
+            device_mesh=template.device_mesh,
+            placements=template.placements,
+            shape=tuple(template.shape),
+            stride=tuple(template.stride()),
+        )
+    return local_tensor.contiguous()
+
+
 def _wrap_ep_tensor_for_dcp(
     tensor: torch.Tensor,
     *,
@@ -88,10 +159,10 @@ def _wrap_ep_tensor_for_dcp(
     local_t = tensor.to_local() if hasattr(tensor, "to_local") else tensor
     global_shape = (global_expert_count, *tensor.shape[1:])
     global_stride = _row_major_stride(global_shape)
-    return DTensor.from_local(
+    return make_cpu_dtensor(
         local_t,
-        parallel_mesh.ep_dp_mesh,
-        [Shard(0)],
+        device_mesh=parallel_mesh.ep_dp_mesh,
+        placements=(Shard(0),),
         shape=global_shape,
         stride=global_stride,
     )
@@ -106,18 +177,75 @@ def _unwrap_ep_tensor_from_dcp(
     local_t = tensor.to_local() if hasattr(tensor, "to_local") else tensor
     if parallel_mesh.config.dp_outer > 1:
         ep_shape = (local_ep_expert_count, *tensor.shape[1:])
-        return DTensor.from_local(
+        return make_cpu_dtensor(
             local_t,
-            parallel_mesh.dp_outer_mesh,
-            [Shard(0)],
+            device_mesh=parallel_mesh.dp_outer_mesh,
+            placements=(Shard(0),),
             shape=ep_shape,
             stride=_row_major_stride(ep_shape),
         )
     return local_t
 
 
+def remap_ep_model_state_dict_for_dcp(
+    model_sd: dict[str, Any],
+    *,
+    parallel_mesh: ParallelMesh | None,
+    global_num_experts: int | None,
+) -> dict[str, Any]:
+    """Remap EP-sliced expert tensors onto the global ``ep_dp_mesh`` for DCP."""
+    if (
+        parallel_mesh is None
+        or parallel_mesh.config.ep <= 1
+        or global_num_experts is None
+    ):
+        return model_sd
+    _validate_uniform_ep_sharding(
+        parallel_mesh=parallel_mesh, global_expert_count=global_num_experts
+    )
+    return {
+        k: (
+            _wrap_ep_tensor_for_dcp(
+                v, parallel_mesh=parallel_mesh, global_expert_count=global_num_experts
+            )
+            if _is_expert_key(k)
+            else v
+        )
+        for k, v in model_sd.items()
+    }
+
+
+def restore_ep_model_state_dict_from_dcp(
+    model_sd: dict[str, Any],
+    *,
+    parallel_mesh: ParallelMesh | None,
+    global_num_experts: int | None,
+) -> dict[str, Any]:
+    """Unwrap global EP expert tensors back into rank-local EP slices after DCP load."""
+    if (
+        parallel_mesh is None
+        or parallel_mesh.config.ep <= 1
+        or global_num_experts is None
+    ):
+        return model_sd
+    _validate_uniform_ep_sharding(
+        parallel_mesh=parallel_mesh, global_expert_count=global_num_experts
+    )
+    local_e = global_num_experts // parallel_mesh.config.ep
+    return {
+        k: (
+            _unwrap_ep_tensor_from_dcp(
+                v, parallel_mesh=parallel_mesh, local_ep_expert_count=local_e
+            )
+            if _is_expert_key(k)
+            else v
+        )
+        for k, v in model_sd.items()
+    }
+
+
 class TrainingStateful(Stateful):
-    """DCP Stateful wrapper preserving FSDP2/EP shard identity for model and optimizer."""
+    """DCP Stateful wrapper preserving FSDP2/EP shard identity for model, optimizer, and active WSM merges."""
 
     def __init__(
         self,
@@ -126,6 +254,7 @@ class TrainingStateful(Stateful):
         *,
         parallel_mesh: ParallelMesh | None = None,
         global_num_experts: int | None = None,
+        merge_manager: MergeStateProvider | None = None,
         step: int = 0,
         total_tokens: int = 0,
         total_flops: float = 0.0,
@@ -134,36 +263,29 @@ class TrainingStateful(Stateful):
         self.optimizer = optimizer
         self.parallel_mesh = parallel_mesh
         self.global_num_experts = global_num_experts
+        self.merge_manager = merge_manager
         self.step = step
         self.total_tokens = total_tokens
         self.total_flops = total_flops
+        self._pending_merge_load_context: tuple[int, set[str]] | None = None
 
     def _remap_ep_states_for_dcp(
         self, model_sd: dict[str, Any], optim_sd: dict[str, Any]
     ) -> tuple[dict[str, Any], dict[str, Any]]:
+        remapped_model = remap_ep_model_state_dict_for_dcp(
+            model_sd,
+            parallel_mesh=self.parallel_mesh,
+            global_num_experts=self.global_num_experts,
+        )
         if (
             self.parallel_mesh is None
             or self.parallel_mesh.config.ep <= 1
             or self.global_num_experts is None
         ):
-            return model_sd, optim_sd
+            return remapped_model, optim_sd
 
         ep_mesh = self.parallel_mesh
         g_experts = self.global_num_experts
-        _validate_uniform_ep_sharding(
-            parallel_mesh=ep_mesh, global_expert_count=g_experts
-        )
-        remapped_model = {
-            k: (
-                _wrap_ep_tensor_for_dcp(
-                    v, parallel_mesh=ep_mesh, global_expert_count=g_experts
-                )
-                if _is_expert_key(k)
-                else v
-            )
-            for k, v in model_sd.items()
-        }
-
         opt_state = optim_sd.get("state", {})
         remapped_state: dict[str, Any] = {}
         for param_key, p_state in opt_state.items():
@@ -187,29 +309,20 @@ class TrainingStateful(Stateful):
     def _restore_ep_states_from_dcp(
         self, model_sd: dict[str, Any], optim_sd: dict[str, Any]
     ) -> tuple[dict[str, Any], dict[str, Any]]:
+        restored_model = restore_ep_model_state_dict_from_dcp(
+            model_sd,
+            parallel_mesh=self.parallel_mesh,
+            global_num_experts=self.global_num_experts,
+        )
         if (
             self.parallel_mesh is None
             or self.parallel_mesh.config.ep <= 1
             or self.global_num_experts is None
         ):
-            return model_sd, optim_sd
+            return restored_model, optim_sd
 
         ep_mesh = self.parallel_mesh
-        _validate_uniform_ep_sharding(
-            parallel_mesh=ep_mesh, global_expert_count=self.global_num_experts
-        )
         local_e = self.global_num_experts // ep_mesh.config.ep
-        restored_model = {
-            k: (
-                _unwrap_ep_tensor_from_dcp(
-                    v, parallel_mesh=ep_mesh, local_ep_expert_count=local_e
-                )
-                if _is_expert_key(k)
-                else v
-            )
-            for k, v in model_sd.items()
-        }
-
         opt_state = optim_sd.get("state", {})
         restored_state: dict[str, Any] = {}
         for param_key, p_state in opt_state.items():
@@ -239,7 +352,7 @@ class TrainingStateful(Stateful):
             options=StateDictOptions(full_state_dict=False, cpu_offload=True),
         )
         model_sd, optim_sd = self._remap_ep_states_for_dcp(model_sd, optim_sd)
-        return {
+        state: dict[str, Any] = {
             "model": model_sd,
             "optimizer": optim_sd,
             "meta": {
@@ -248,6 +361,22 @@ class TrainingStateful(Stateful):
                 "total_flops": float(self.total_flops),
             },
         }
+        if self._pending_merge_load_context is not None:
+            load_step, present_names = self._pending_merge_load_context
+            assert self.merge_manager is not None
+            merge_sd = self.merge_manager.prepare_load_state_dict(
+                step=load_step,
+                present_window_names=present_names,
+                model_sd_template=model_sd,
+            )
+            if merge_sd:
+                state["wsm_merges"] = merge_sd
+        elif (
+            self.merge_manager is not None
+            and self.merge_manager.has_active_accumulators()
+        ):
+            state["wsm_merges"] = self.merge_manager.active_state_dict(model_sd)
+        return state
 
     def load_state_dict(self, state_dict: dict[str, Any]) -> None:
         model_sd, optim_sd = self._restore_ep_states_from_dcp(
@@ -264,6 +393,11 @@ class TrainingStateful(Stateful):
         self.step = int(meta.get("step", 0))
         self.total_tokens = int(meta.get("total_tokens", 0))
         self.total_flops = float(meta.get("total_flops", 0.0))
+        if self.merge_manager is not None:
+            self.merge_manager.load_active_state_dict(
+                state_dict.get("wsm_merges", {}),
+                step=self.step,
+            )
 
 
 def _stream_file_to_storage(src_path: Path, dst_uri: str) -> None:
@@ -281,22 +415,136 @@ def _stream_storage_to_file(src_uri: str, dst_path: Path) -> None:
         shutil.copyfileobj(src_fh, dst_fh, length=_STREAM_CHUNK_BYTES)
 
 
+def write_text_to_uri(uri: str, text: str) -> None:
+    """Write UTF-8 text atomically to a local path or ``s3://`` URI."""
+    if uri.startswith("s3://"):
+        from rigging.filesystem.storage_path import StoragePath
+
+        StoragePath(uri).write_text(text)
+        return
+    target = Path(uri)
+    target.parent.mkdir(parents=True, exist_ok=True)
+    tmp_path = target.parent / f".{target.name}.tmp"
+    tmp_path.write_text(text, encoding="utf-8")
+    tmp_path.replace(target)
+
+
+def read_text_from_uri(uri: str) -> str | None:
+    """Read UTF-8 text from a local path or ``s3://`` URI, returning None if absent."""
+    if uri.startswith("s3://"):
+        from rigging.filesystem.storage_path import StoragePath
+
+        sp = StoragePath(uri)
+        if not sp.exists():
+            return None
+        return str(sp.read_text())
+    target = Path(uri)
+    if not target.exists():
+        return None
+    return target.read_text(encoding="utf-8")
+
+
+def save_dcp_state_to_uri(
+    state_dict: dict[str, Any],
+    target_uri: str,
+    *,
+    rank: int = 0,
+    process_group: dist.ProcessGroup | None = None,
+) -> None:
+    """Save an arbitrary DCP state dict to a local directory or ``s3://`` prefix."""
+    uri = target_uri.rstrip("/")
+    if uri.startswith("s3://"):
+        tag = hashlib.sha256(uri.encode("utf-8")).hexdigest()[:10]
+        with tempfile.TemporaryDirectory(prefix=f"dcp_{tag}_r{rank}_") as tmp_dir:
+            dcp.save(
+                state_dict,
+                storage_writer=dcp.FileSystemWriter(tmp_dir),
+                process_group=process_group,
+            )
+            for file_path in sorted(Path(tmp_dir).rglob("*")):
+                if file_path.is_file():
+                    rel = file_path.relative_to(tmp_dir).as_posix()
+                    _stream_file_to_storage(file_path, f"{uri}/{rel}")
+        if dist.is_initialized():
+            dist.barrier(group=process_group)
+        return
+
+    Path(uri).mkdir(parents=True, exist_ok=True)
+    dcp.save(
+        state_dict,
+        storage_writer=dcp.FileSystemWriter(uri),
+        process_group=process_group,
+    )
+    if dist.is_initialized():
+        dist.barrier(group=process_group)
+
+
+def load_dcp_state_from_uri(
+    state_dict: dict[str, Any],
+    source_uri: str,
+    *,
+    process_group: dist.ProcessGroup | None = None,
+    prepare_with_metadata: Callable[[Any], None] | None = None,
+) -> None:
+    """Load a DCP state dict from a local directory or ``s3://`` prefix (node-once staged).
+
+    ``prepare_with_metadata`` receives the DCP ``Metadata`` before ``dcp.load`` so
+    callers can validate or pre-allocate dynamic state dict entries while always
+    using DCP's default strict planner.
+    """
+    uri = source_uri.rstrip("/")
+
+    def _run_load(local_dir: str) -> None:
+        reader = dcp.FileSystemReader(local_dir)
+        if prepare_with_metadata is not None:
+            prepare_with_metadata(reader.read_metadata())
+        dcp.load(
+            state_dict,
+            storage_reader=reader,
+            process_group=process_group,
+        )
+
+    if uri.startswith("s3://"):
+        from rigging.filesystem.storage_path import StoragePath
+
+        local_rank = int(os.environ.get("LOCAL_RANK", "0"))
+        run_tag = hashlib.sha256(uri.encode("utf-8")).hexdigest()[:12]
+        stage_dir = Path(tempfile.gettempdir()) / f"dcp_stage_{run_tag}"
+        try:
+            if local_rank == 0:
+                shutil.rmtree(stage_dir, ignore_errors=True)
+                stage_dir.mkdir(parents=True, exist_ok=True)
+                src_root = StoragePath(uri)
+                for dirpath, _dirnames, filenames in src_root.walk():
+                    dir_str = str(dirpath).rstrip("/")
+                    rel_dir = (
+                        ""
+                        if len(dir_str) <= len(uri)
+                        else dir_str[len(uri) :].lstrip("/")
+                    )
+                    for fname in sorted(filenames):
+                        rel = f"{rel_dir}/{fname}".lstrip("/")
+                        _stream_storage_to_file(str(dirpath / fname), stage_dir / rel)
+            if dist.is_initialized():
+                dist.barrier(group=process_group)
+            _run_load(str(stage_dir))
+            if dist.is_initialized():
+                dist.barrier(group=process_group)
+        finally:
+            if local_rank == 0:
+                shutil.rmtree(stage_dir, ignore_errors=True)
+        return
+
+    _run_load(uri)
+
+
 def read_latest_checkpoint(checkpoint_root: str) -> CheckpointCommit | None:
     """Read atomic ``latest.json`` commit marker from local path or CoreWeave S3."""
     root = normalize_checkpoint_root(checkpoint_root, field_name="checkpoint_root")
-    latest_uri = f"{root}/latest.json"
-    if root.startswith("s3://"):
-        from rigging.filesystem.storage_path import StoragePath
-
-        sp = StoragePath(latest_uri)
-        if not sp.exists():
-            return None
-        payload = json.loads(sp.read_text())
-    else:
-        latest_path = Path(latest_uri)
-        if not latest_path.exists():
-            return None
-        payload = json.loads(latest_path.read_text(encoding="utf-8"))
+    raw_text = read_text_from_uri(f"{root}/latest.json")
+    if raw_text is None:
+        return None
+    payload = json.loads(raw_text)
     return CheckpointCommit(
         step=int(payload["step"]),
         checkpoint_uri=str(payload["checkpoint_uri"]),
@@ -304,6 +552,39 @@ def read_latest_checkpoint(checkpoint_root: str) -> CheckpointCommit | None:
         total_flops=float(payload["total_flops"]),
         git_sha=str(payload.get("git_sha", "")),
         timestamp_unix=float(payload.get("timestamp_unix", 0.0)),
+    )
+
+
+def resolve_init_checkpoint(init_from: str) -> CheckpointCommit:
+    """Resolve an ``init_from`` checkpoint root (via ``latest.json``) or direct step dir."""
+    root = normalize_checkpoint_root(init_from, field_name="init_from")
+    latest = read_latest_checkpoint(root)
+    if latest is not None:
+        return latest
+
+    metadata_exists = False
+    if root.startswith("s3://"):
+        from rigging.filesystem.storage_path import StoragePath
+
+        metadata_exists = StoragePath(f"{root}/.metadata").exists()
+    else:
+        metadata_exists = (Path(root) / ".metadata").exists()
+
+    if not metadata_exists:
+        raise FileNotFoundError(
+            f"No latest.json or DCP .metadata found at init_from={root!r}"
+        )
+
+    leaf_name = root.rsplit("/", 1)[-1]
+    match = _STEP_DIR_RE.fullmatch(leaf_name)
+    inferred_step = int(match.group(1)) if match is not None else 0
+    return CheckpointCommit(
+        step=inferred_step,
+        checkpoint_uri=root,
+        total_tokens=0,
+        total_flops=0.0,
+        git_sha="",
+        timestamp_unix=0.0,
     )
 
 
@@ -323,28 +604,12 @@ def save_dcp_checkpoint(
     step_name = f"step_{stateful.step:08d}"
     target_uri = f"{root}/{step_name}"
 
-    if root.startswith("s3://"):
-        with tempfile.TemporaryDirectory(prefix=f"dcp_{step_name}_r{rank}_") as tmp_dir:
-            dcp.save(
-                {"app": stateful},
-                storage_writer=dcp.FileSystemWriter(tmp_dir),
-                process_group=process_group,
-            )
-            for file_path in sorted(Path(tmp_dir).rglob("*")):
-                if file_path.is_file():
-                    rel = file_path.relative_to(tmp_dir).as_posix()
-                    _stream_file_to_storage(file_path, f"{target_uri}/{rel}")
-        if dist.is_initialized():
-            dist.barrier(group=process_group)
-    else:
-        Path(target_uri).mkdir(parents=True, exist_ok=True)
-        dcp.save(
-            {"app": stateful},
-            storage_writer=dcp.FileSystemWriter(target_uri),
-            process_group=process_group,
-        )
-        if dist.is_initialized():
-            dist.barrier(group=process_group)
+    save_dcp_state_to_uri(
+        {"app": stateful},
+        target_uri,
+        rank=rank,
+        process_group=process_group,
+    )
 
     commit = CheckpointCommit(
         step=stateful.step,
@@ -356,15 +621,7 @@ def save_dcp_checkpoint(
     )
     if rank == 0:
         commit_text = json.dumps(asdict(commit), indent=2) + "\n"
-        if root.startswith("s3://"):
-            from rigging.filesystem.storage_path import StoragePath
-
-            StoragePath(f"{root}/latest.json").write_text(commit_text)
-        else:
-            latest_path = Path(root) / "latest.json"
-            tmp_latest = Path(root) / ".latest.json.tmp"
-            tmp_latest.write_text(commit_text, encoding="utf-8")
-            tmp_latest.replace(latest_path)
+        write_text_to_uri(f"{root}/latest.json", commit_text)
         if max_to_keep is not None:
             prune_checkpoint_history(root, keep=max_to_keep, active_commit=commit)
 
@@ -465,53 +722,41 @@ def select_resume_checkpoint(
     return CheckpointTier.TEMPORARY, temp_commit
 
 
+def _extract_present_wsm_window_names(metadata: Any) -> set[str]:
+    names: set[str] = set()
+    for key in getattr(metadata, "state_dict_metadata", {}):
+        if key.startswith(_WSM_MERGE_META_PREFIX):
+            rest = key[len(_WSM_MERGE_META_PREFIX) :]
+            names.add(rest.split(".", 1)[0])
+    return names
+
+
 def load_dcp_checkpoint(
     stateful: TrainingStateful,
     commit: CheckpointCommit,
     *,
     process_group: dist.ProcessGroup | None = None,
+    load_merge_state: bool = True,
 ) -> None:
     """Restore DCP checkpoint from local or CoreWeave S3 URI (node-once buffered)."""
-    uri = commit.checkpoint_uri.rstrip("/")
-    if uri.startswith("s3://"):
-        from rigging.filesystem.storage_path import StoragePath
 
-        local_rank = int(os.environ.get("LOCAL_RANK", "0"))
-        run_tag = hashlib.sha256(uri.encode("utf-8")).hexdigest()[:12]
-        stage_dir = Path(tempfile.gettempdir()) / f"dcp_stage_{commit.step}_{run_tag}"
-        try:
-            if local_rank == 0:
-                shutil.rmtree(stage_dir, ignore_errors=True)
-                stage_dir.mkdir(parents=True, exist_ok=True)
-                src_root = StoragePath(uri)
-                for dirpath, _dirnames, filenames in src_root.walk():
-                    dir_str = str(dirpath).rstrip("/")
-                    rel_dir = (
-                        ""
-                        if len(dir_str) <= len(uri)
-                        else dir_str[len(uri) :].lstrip("/")
-                    )
-                    for fname in sorted(filenames):
-                        rel = f"{rel_dir}/{fname}".lstrip("/")
-                        _stream_storage_to_file(str(dirpath / fname), stage_dir / rel)
-            if dist.is_initialized():
-                dist.barrier(group=process_group)
-            dcp.load(
-                {"app": stateful},
-                storage_reader=dcp.FileSystemReader(str(stage_dir)),
-                process_group=process_group,
-            )
-            if dist.is_initialized():
-                dist.barrier(group=process_group)
-        finally:
-            if local_rank == 0:
-                shutil.rmtree(stage_dir, ignore_errors=True)
-    else:
-        dcp.load(
+    def _prepare(metadata: Any) -> None:
+        if not load_merge_state or stateful.merge_manager is None:
+            # DCP's default strict planner ignores extra app.wsm_merges.* keys absent
+            # from state_dict while still failing on any missing model/optimizer keys.
+            return
+        present_names = _extract_present_wsm_window_names(metadata)
+        stateful._pending_merge_load_context = (commit.step, present_names)
+
+    try:
+        load_dcp_state_from_uri(
             {"app": stateful},
-            storage_reader=dcp.FileSystemReader(uri),
+            commit.checkpoint_uri,
             process_group=process_group,
+            prepare_with_metadata=_prepare,
         )
+    finally:
+        stateful._pending_merge_load_context = None
 
 
 class SigtermPreemptionFlag:

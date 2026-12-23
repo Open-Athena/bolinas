@@ -1,6 +1,5 @@
 """Marin AdamH (hyperball Adam) and MuonH (hyperball Newton-Schulz) optimizers."""
 
-import math
 from collections import defaultdict
 from collections.abc import Iterable
 from dataclasses import dataclass
@@ -183,9 +182,14 @@ def norm_preserving_update_inplace(
     p_local.copy_((p_mid * (p_norm / mid_norm)).to(p_local.dtype))
 
 
+def is_hyperball_constrained(name: str, param: torch.Tensor) -> bool:
+    """Return True if ``param`` is sphere-norm constrained under AdamH/MuonH."""
+    return "embed_tokens" not in name and "conv1d" not in name and param.ndim >= 2
+
+
 def classify_parameter_role(name: str, param: torch.Tensor, kind: OptimizerKind) -> str:
     """Assign Marin optimizer role ('adam', 'adamh', or 'muonh') by module path and rank."""
-    if "embed_tokens" in name or "conv1d" in name or param.ndim < 2:
+    if not is_hyperball_constrained(name, param):
         return "adam"
     if "lm_head" in name:
         return "adamh"
@@ -1355,30 +1359,3 @@ class MarinHyperballOptimizer(Optimizer):
             ),
         )
         return loss
-
-
-def lr_schedule_multiplier(
-    step: int,
-    *,
-    total_steps: int,
-    warmup_fraction: float = 0.01,
-    min_lr_ratio: float = 0.05,
-    schedule: str = "linear",
-) -> float:
-    """Compute Marin warmup + linear/cosine decay LR multiplier in [min_lr_ratio, 1.0]."""
-    if total_steps <= 0:
-        return 1.0
-    warmup_steps = (
-        max(1, round(total_steps * warmup_fraction)) if warmup_fraction > 0 else 0
-    )
-    if warmup_steps > 0 and step < warmup_steps:
-        return float(step + 1) / float(warmup_steps)
-    decay_steps = max(1, total_steps - warmup_steps)
-    progress = min(1.0, max(0.0, float(step - warmup_steps) / float(decay_steps)))
-    if schedule == "cosine":
-        factor = 0.5 * (1.0 + math.cos(math.pi * progress))
-    elif schedule == "linear":
-        factor = 1.0 - progress
-    else:
-        raise ValueError(f"Unsupported lr_schedule {schedule!r}")
-    return min_lr_ratio + (1.0 - min_lr_ratio) * factor
