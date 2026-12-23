@@ -6,6 +6,15 @@ Inspect any entry: `git fetch origin <ref> && git show <ref>:<path>`
 
 ---
 
+## issue-636 · Pre-packed 8k OpenGenome2 Phase 1 dataset and sequential streaming
+
+- **Ref:** `refs/archive/issue-636` · **Commit:** [`26a619f4`](https://github.com/Open-Athena/marin-dna/tree/26a619f4b1a55e5562c22accddaacc604dfa2c0d/pipelines/issue-636) · **PR:** `#637` · **Path:** `pipelines/issue-636/`
+- **Scope:** Pre-packed `100%` of `phase1-300b-v1` (`299,972,547,012` Savanna tokens, `48,895,795` records, `9` strata, left unmodified) into globally shuffled (`seed=42`) fixed `8,192`-token windows (`\n` EOD delimiter, preserving case and `'@'`), yielding `36,617,738` windows (`37,316` discarded remainder tokens across 9 strata); replaced variable-length training sampler in primary `src/marin_dna/` with `SequentialParquetSampler` + `VirtualTimeStratumScheduler` supporting configurable stratum mixtures.
+- **Outputs:** `s3://marin-us-east-02a/MarinDNA/data/opengenome2/phase1-300b-8k-v1/`: `370` Zstd Parquet shards (`data/stratum=<id>/part-*.parquet`, `93.87 GB`, schema `window_id: uint64`, `text: string` exact `8,192` ASCII bytes), `manifest.json` (canonical SHA-256 `9a11c60730d92329786a003fcb2f42babe7b4542f977f5002d245442dea24553`).
+- **Implementation:** Iris CPU packing & global within-stratum shuffle (`phase1_pack`) on `cw-us-east-02a` (`--user eczech --priority batch`, `tmp/ttl=1d/` staging) + Iris H100 verifier (`gpu_verify/src/h100_verify`) on `cw-rno2a`; primary `src/marin_dna/` switches default `data_prefix` to `phase1-300b-8k-v1`, maps `\n` -> `<eos>` (excluded from MLM masking/loss) and `'I'`/`'i'` -> `BASE_N_ID`, and removes `DeterministicParquetSampler` and `steps_per_shard`.
+- **Quirks & gotchas:** `phase1-300b-v1` `ncrna` contains `5` uppercase `'I'` (inosine) bytes preserved losslessly in `phase1-300b-8k-v1` and mapped to `BASE_N_ID` in `tokenization.py`; weighting `VirtualTimeStratumScheduler` by exact exported `strata_windows` (`W_s`) matches `PHASE1_STRATA_TOKEN_SHARES` to `3.12e-8` while aligning exact simultaneous epoch-0 completion across all 9 strata at `sum(W_s)`.
+- **Verification:** Root `pytest` (`135 passed, 69 skipped`), `mypy` (45 files), `ruff`, H100 GPU `pytest` (`88 passed, 0 failed, 0 skipped`); Iris export conservation and uniformity checks; cross-region H100 coverage, `dp=1/8` + `cp=4` replay, cold S3 DCP resume (`step 4 -> 8`, `32/32` exact), published + uniform `1/9` mixtures (`0.64 ms` `data_io_h2d_ms`), and 8-way concurrent single-GPU (`0.28 ms` median); exact receipts in `pipelines/issue-636/evidence/`.
+
 ## issue-620 · Bi-Mamba-2 MoE H100 training efficiency
 
 - **Ref:** `refs/archive/issue-620` · **Commit:** [`76381822`](https://github.com/Open-Athena/marin-dna/tree/76381822e104c4f2076b3eb8985175e7a6da11f9/pipelines/issue-620) · **PR:** `#621` · **Path:** `pipelines/issue-620/`
