@@ -53,12 +53,14 @@ for _ch, _tid, _is_lower in (
     ("t", BASE_T_ID, True),
     ("n", BASE_N_ID, True),
     ("@", STITCH_TOKEN_ID, False),
+    ("\n", EOS_TOKEN_ID, False),
 ):
     _ASCII_TO_ID[ord(_ch)] = _tid
     _ASCII_TO_LOWER[ord(_ch)] = _is_lower
 
-# Rare IUPAC ambiguity codes in OpenGenome2 Phase 1 map to N while preserving case.
-for _iupac in "BDHKMRSVWXY":
+# Rare IUPAC / RNA ambiguity codes in OpenGenome2 Phase 1 (incl. inosine 'I'
+# in ncrna) map to N while preserving case.
+for _iupac in "BDHIKMRSVWXY":
     _ASCII_TO_ID[ord(_iupac)] = BASE_N_ID
     _ASCII_TO_LOWER[ord(_iupac)] = False
     _ASCII_TO_ID[ord(_iupac.lower())] = BASE_N_ID
@@ -72,6 +74,7 @@ _COMPLEMENT_ID[BASE_C_ID] = BASE_G_ID
 _COMPLEMENT_ID[BASE_G_ID] = BASE_C_ID
 
 _ID_TO_CHAR = {
+    EOS_TOKEN_ID: "\n",
     STITCH_TOKEN_ID: "@",
     BASE_A_ID: "A",
     BASE_C_ID: "C",
@@ -104,8 +107,9 @@ def encode_dna(seq: str) -> EncodedDna:
     """Encode a DNA string into padded vocab-64 token IDs and an is_lowercase mask.
 
     Normalizes lowercase bases to uppercase IDs while recording ``is_lowercase``,
-    maps ``@`` to ``<stitch>`` (id=4), and maps rare IUPAC codes (BDHKMRSVWXY)
-    to ``N`` (id=9). Raises ``ValueError`` on unsupported characters.
+    maps ``\\n`` to ``<eos>`` (id=3), maps ``@`` to ``<stitch>`` (id=4), and maps
+    rare IUPAC / inosine codes (BDHIKMRSVWXY) to ``N`` (id=9). Raises ``ValueError``
+    on unsupported characters.
     """
     if not seq:
         return EncodedDna(
