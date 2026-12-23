@@ -139,6 +139,24 @@ class TrainRunConfig:
     def __post_init__(self) -> None:
         if not isinstance(self.merge_windows, tuple):
             object.__setattr__(self, "merge_windows", tuple(self.merge_windows))
+        if self.seq_len <= 0:
+            raise ValueError(f"seq_len must be positive, got {self.seq_len}")
+        if self.seq_len % self.parallel.cp != 0:
+            raise ValueError(
+                f"seq_len ({self.seq_len}) must be divisible by cp ({self.parallel.cp})"
+            )
+        # ParallelConfig intentionally allows arbitrary cp >= 1 without restricting to
+        # powers of two, but when cp > 1 each rank's local slice must be chunk-aligned
+        # so inter-rank SSD final_states do not decay across partial-chunk padding.
+        if self.parallel.cp > 1:
+            local_seq_len = self.seq_len // self.parallel.cp
+            chunk_size = self.model_spec.chunk_size
+            if local_seq_len % chunk_size != 0:
+                raise ValueError(
+                    f"With cp={self.parallel.cp}, local seq_len ({local_seq_len} = "
+                    f"{self.seq_len} // {self.parallel.cp}) must be divisible by "
+                    f"model_spec.chunk_size ({chunk_size})"
+                )
         if not math.isfinite(self.repeat_weight) or self.repeat_weight < 0.0:
             raise ValueError(
                 f"repeat_weight must be finite and >= 0.0, got {self.repeat_weight}"
