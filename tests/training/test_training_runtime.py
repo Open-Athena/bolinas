@@ -982,6 +982,11 @@ def test_wandb_metadata_stays_in_config_only_and_metrics_are_prefixed(
     from marin_dna.models.bimamba_moe.flops import compute_flops
     from marin_dna.models.bimamba_moe.spec import BiMamba2MoeSpec
     from marin_dna.training.checkpoint_config import CheckpointConfig
+    from marin_dna.training.lr_schedule import (
+        LrScheduleConfig,
+        MergeCurve,
+        MergeWindowConfig,
+    )
     from marin_dna.training.telemetry import (
         MetricsTracker,
         build_run_metadata,
@@ -998,6 +1003,16 @@ def test_wandb_metadata_stays_in_config_only_and_metrics_are_prefixed(
         permanent_every=100,
         save_final=True,
     )
+    lr_cfg = LrScheduleConfig(warmup_steps=10)
+    merge_cfgs = (
+        MergeWindowConfig(
+            name="final_1sqrt",
+            window_steps=40,
+            snapshot_every=10,
+            curve=MergeCurve.ONE_MINUS_SQRT,
+            reproject_hyperball=True,
+        ),
+    )
     metadata = build_run_metadata(
         model_spec=spec,
         flop_breakdown=flops,
@@ -1007,6 +1022,9 @@ def test_wandb_metadata_stays_in_config_only_and_metrics_are_prefixed(
         optimizer_name="adamh",
         seq_len=64,
         global_batch_tokens=256,
+        total_steps=200,
+        lr_schedule=lr_cfg,
+        merge_windows=merge_cfgs,
         checkpoint=ckpt_cfg,
         git_sha="deadbeef",
         gpu_type="NVIDIA H100 80GB HBM3",
@@ -1016,6 +1034,24 @@ def test_wandb_metadata_stays_in_config_only_and_metrics_are_prefixed(
     assert metadata["model"]["active_params"] > 0
     assert metadata["parallel"] == {"dp": 2, "cp": 1, "ep": 2, "world_size": 2}
     assert metadata["train"]["optimizer"] == "adamh"
+    assert metadata["train"]["total_steps"] == 200
+    assert metadata["train"]["lr_schedule"] == {
+        "kind": "wsm",
+        "warmup_steps": 10,
+        "decay_steps": None,
+        "decay_curve": None,
+        "min_lr_ratio": None,
+    }
+    assert metadata["train"]["merge_windows"] == [
+        {
+            "name": "final_1sqrt",
+            "curve": "1-sqrt",
+            "window_steps": 40,
+            "snapshot_every": 10,
+            "target_step": 200,
+            "reproject_hyperball": True,
+        }
+    ]
     assert metadata["checkpoint"] == {
         "enabled": True,
         "temporary_root": "s3://bucket/run/tmp",
@@ -1024,6 +1060,7 @@ def test_wandb_metadata_stays_in_config_only_and_metrics_are_prefixed(
         "permanent_root": "s3://bucket/run/perm",
         "permanent_every": 100,
         "save_final": True,
+        "init_from": None,
     }
 
     captured: dict[str, object] = {}
@@ -1982,3 +2019,1134 @@ def test_triton_cuda_optimizer_matches_reference_adamh_and_muonh(
     # Non-uniform per-parameter step counts (even when step tensor is on CUDA) must fall back cleanly.
     o_tri.state[m_tri.proj]["step"] = torch.tensor(99.0, device=device)
     assert o_tri._can_use_triton_cuda() is False
+
+
+def test_wsm_and_wsd_lr_schedules_and_theorem31_weights_match_exact_math() -> None:
+    import math
+
+    from marin_dna.training.lr_schedule import (
+        DecayCurve,
+        LrScheduleConfig,
+        LrScheduleKind,
+        MergeCurve,
+        MergeWindowConfig,
+        compute_wsm_merge_weights,
+        lr_schedule_multiplier,
+        validate_schedule_and_merges,
+    )
+
+    # 1. WSM: linear warmup independent of total_steps, then constant 1.0 indefinitely.
+    wsm = LrScheduleConfig(kind=LrScheduleKind.WSM, warmup_steps=4)
+    short_curve = [
+        lr_schedule_multiplier(s, total_steps=6, config=wsm) for s in range(6)
+    ]
+    long_curve = [
+        lr_schedule_multiplier(s, total_steps=500, config=wsm) for s in range(6)
+    ]
+    assert short_curve == long_curve
+    assert short_curve == [0.25, 0.5, 0.75, 1.0, 1.0, 1.0]
+    # Extending a run still in warmup does not shift earlier steps either.
+    assert lr_schedule_multiplier(1, total_steps=2, config=wsm) == 0.5
+
+    # 2. WSD: linear and 1-sqrt tail decay, plus branched cooldown parity.
+    wsd_lin = LrScheduleConfig(
+        kind=LrScheduleKind.WSD,
+        warmup_steps=2,
+        decay_steps=4,
+        decay_curve=DecayCurve.LINEAR,
+    )
+    assert wsd_lin.min_lr_ratio == pytest.approx(0.05)
+    vals_lin = [
+        lr_schedule_multiplier(s, total_steps=10, config=wsd_lin) for s in range(10)
+    ]
+    assert vals_lin[:6] == [0.5, 1.0, 1.0, 1.0, 1.0, 1.0]
+    assert vals_lin[6:] == pytest.approx([0.7625, 0.525, 0.2875, 0.05])
+
+    wsd_sqrt = LrScheduleConfig(
+        kind=LrScheduleKind.WSD,
+        warmup_steps=2,
+        decay_steps=4,
+        decay_curve=DecayCurve.ONE_MINUS_SQRT,
+        min_lr_ratio=0.1,
+    )
+    vals_sqrt = [
+        lr_schedule_multiplier(s, total_steps=10, config=wsd_sqrt) for s in range(10)
+    ]
+    expected_tail = [0.1 + 0.9 * (1.0 - math.sqrt(k / 4.0)) for k in (1, 2, 3, 4)]
+    assert vals_sqrt[:6] == [0.5, 1.0, 1.0, 1.0, 1.0, 1.0]
+    assert vals_sqrt[6:] == pytest.approx(expected_tail)
+
+    # Branched WSD cooldown from step 6 with warmup_steps=0 matches single-run tail identically.
+    branch_wsd = LrScheduleConfig(
+        kind=LrScheduleKind.WSD,
+        warmup_steps=0,
+        decay_steps=4,
+        decay_curve=DecayCurve.ONE_MINUS_SQRT,
+        min_lr_ratio=0.1,
+    )
+    assert [
+        lr_schedule_multiplier(s, total_steps=10, config=branch_wsd)
+        for s in range(6, 10)
+    ] == pytest.approx(expected_tail)
+
+    # 3. Theorem 3.1 weights: exact N=1, mean, 1-sqrt, and telescoping SGD oracle.
+    assert compute_wsm_merge_weights(1, MergeCurve.MEAN) == (1.0,)
+    assert compute_wsm_merge_weights(1, MergeCurve.ONE_MINUS_SQRT) == (1.0,)
+    assert compute_wsm_merge_weights(5, MergeCurve.MEAN) == pytest.approx([0.2] * 5)
+
+    rng = np.random.default_rng(7)
+    for curve in (MergeCurve.MEAN, MergeCurve.ONE_MINUS_SQRT):
+        for n in (2, 4, 7):
+            coeffs = compute_wsm_merge_weights(n, curve)
+            assert sum(coeffs) == pytest.approx(1.0, abs=1e-12)
+            assert all(c > 0.0 for c in coeffs)
+            # Independent telescoping oracle: sum_j c_j * theta_j == theta_0 + sum_{k=1}^{N-1} w(k/N) * delta_k.
+            theta_0 = rng.normal(size=8)
+            deltas = rng.normal(size=(n - 1, 8))
+            snapshots = [theta_0]
+            for d in deltas:
+                snapshots.append(snapshots[-1] + d)
+            merged = sum(c * s for c, s in zip(coeffs, snapshots, strict=True))
+            w_vals = [
+                1.0 - (k / n) if curve is MergeCurve.MEAN else 1.0 - math.sqrt(k / n)
+                for k in range(1, n)
+            ]
+            oracle = theta_0 + sum(w * d for w, d in zip(w_vals, deltas, strict=True))
+            np.testing.assert_allclose(merged, oracle, atol=1e-12, rtol=1e-12)
+
+    # 4. Snapshot scheduling semantics and contradiction rejection.
+    w_end = MergeWindowConfig(name="end", window_steps=6, snapshot_every=2)
+    assert w_end.snapshot_steps(10) == (6, 8, 10)
+    w_single = MergeWindowConfig(name="one", window_steps=3, snapshot_every=3)
+    assert w_single.snapshot_steps(10) == (10,)
+    assert w_single.merge_weights(10) == (1.0,)
+
+    # WSM with zero merge windows requires no permanent_root.
+    validate_schedule_and_merges(wsm, (), total_steps=10, permanent_root=None)
+
+    with pytest.raises(ValueError, match="WSM schedule does not accept"):
+        LrScheduleConfig(kind=LrScheduleKind.WSM, decay_steps=5)
+    with pytest.raises(ValueError, match="WSM schedule does not accept"):
+        LrScheduleConfig(kind=LrScheduleKind.WSM, min_lr_ratio=0.05)
+    with pytest.raises(ValueError, match="MergeWindowConfig.name"):
+        MergeWindowConfig(name="eval.10k", window_steps=4, snapshot_every=2)
+    with pytest.raises(ValueError, match="exceeds total_steps"):
+        wsd_lin.validate_for_total_steps(5)
+    with pytest.raises(ValueError, match="permanent_root"):
+        validate_schedule_and_merges(wsm, (w_end,), total_steps=10, permanent_root=None)
+    with pytest.raises(ValueError, match="only supported with the WSM"):
+        validate_schedule_and_merges(
+            wsd_lin, (w_end,), total_steps=10, permanent_root="/tmp/perm"
+        )
+    with pytest.raises(ValueError, match="Duplicate merge window name"):
+        validate_schedule_and_merges(
+            wsm, (w_end, w_end), total_steps=10, permanent_root="/tmp/perm"
+        )
+    with pytest.raises(ValueError, match="exceeds total_steps"):
+        validate_schedule_and_merges(
+            wsm,
+            (
+                MergeWindowConfig(
+                    name="late", window_steps=4, snapshot_every=2, target_step=12
+                ),
+            ),
+            total_steps=10,
+            permanent_root="/tmp/perm",
+        )
+
+
+def _tiny_test_spec():
+    from marin_dna.models.bimamba_moe.spec import BiMamba2MoeSpec
+
+    return BiMamba2MoeSpec(
+        vocab_size=64,
+        hidden_size=64,
+        num_hidden_layers=1,
+        num_heads=2,
+        head_dim=64,
+        expand=2,
+        d_state=16,
+        ngroups=1,
+        d_conv=4,
+        chunk_size=16,
+        num_experts=4,
+        num_experts_per_token=2,
+        moe_intermediate_size=64,
+        shared_expert_intermediate_size=64,
+    )
+
+
+def test_wsd_single_run_and_branched_cooldown_end_to_end(tmp_path: Path) -> None:
+    pytest.importorskip("torch")
+    pytest.importorskip("transformers")
+
+    from marin_dna.training.checkpoint_config import CheckpointConfig
+    from marin_dna.training.lr_schedule import (
+        DecayCurve,
+        LrScheduleConfig,
+        LrScheduleKind,
+        MergeCurve,
+        MergeWindowConfig,
+        lr_schedule_multiplier,
+    )
+    from marin_dna.training.optimizers import HyperballOptimizerConfig, OptimizerKind
+    from marin_dna.training.trainer import TrainRunConfig, run_training
+
+    ds = _write_synthetic_parquet_dataset(tmp_path / "ds")
+    spec = _tiny_test_spec()
+    peak_lr = 1e-2
+
+    # Single-run WSD (1-sqrt) checks exact per-step optim/lr in metrics.jsonl.
+    wsd_cfg = LrScheduleConfig(
+        kind=LrScheduleKind.WSD,
+        warmup_steps=2,
+        decay_steps=4,
+        decay_curve=DecayCurve.ONE_MINUS_SQRT,
+        min_lr_ratio=0.05,
+    )
+    wsd_metrics = tmp_path / "wsd_single.jsonl"
+    res_single = run_training(
+        TrainRunConfig(
+            model_spec=spec,
+            data_prefix=str(ds),
+            metrics_path=wsd_metrics,
+            optimizer=HyperballOptimizerConfig(
+                kind=OptimizerKind.ADAMH, learning_rate=peak_lr
+            ),
+            lr_schedule=wsd_cfg,
+            seq_len=32,
+            global_batch_size=2,
+            total_steps=8,
+            bf16=False,
+            deterministic_debug=True,
+            validate_dataset_schema=False,
+        )
+    )
+    assert res_single["final_step"] == 8
+    rows = [
+        json.loads(ln) for ln in wsd_metrics.read_text(encoding="utf-8").splitlines()
+    ]
+    assert [r["optim/lr"] for r in rows] == pytest.approx(
+        [
+            peak_lr * lr_schedule_multiplier(s, total_steps=8, config=wsd_cfg)
+            for s in range(8)
+        ]
+    )
+
+    # WSM run saving permanent checkpoint at step 4 (while a merge window is active at step 4!)
+    wsm_perm = tmp_path / "wsm_perm"
+    run_training(
+        TrainRunConfig(
+            model_spec=spec,
+            data_prefix=str(ds),
+            metrics_path=tmp_path / "wsm.jsonl",
+            checkpoint=CheckpointConfig(
+                permanent_root=str(wsm_perm),
+                permanent_every=4,
+                save_final=False,
+            ),
+            optimizer=HyperballOptimizerConfig(
+                kind=OptimizerKind.ADAMH, learning_rate=peak_lr
+            ),
+            lr_schedule=LrScheduleConfig(kind=LrScheduleKind.WSM, warmup_steps=2),
+            merge_windows=(
+                MergeWindowConfig(
+                    name="tail",
+                    window_steps=6,
+                    snapshot_every=2,
+                    curve=MergeCurve.MEAN,
+                    target_step=6,
+                ),
+            ),
+            seq_len=32,
+            global_batch_size=2,
+            total_steps=6,
+            bf16=False,
+            deterministic_debug=True,
+            validate_dataset_schema=False,
+        )
+    )
+
+    # Branch a WSD linear cooldown from step 4 -> 8 via init_from into an independent root.
+    branch_perm = tmp_path / "branch_perm"
+    branch_metrics = tmp_path / "branch.jsonl"
+    branch_sched = LrScheduleConfig(
+        kind=LrScheduleKind.WSD,
+        warmup_steps=0,
+        decay_steps=4,
+        decay_curve=DecayCurve.LINEAR,
+        min_lr_ratio=0.05,
+    )
+    res_branch = run_training(
+        TrainRunConfig(
+            model_spec=spec,
+            data_prefix=str(ds),
+            metrics_path=branch_metrics,
+            checkpoint=CheckpointConfig(
+                permanent_root=str(branch_perm),
+                init_from=str(wsm_perm / "step_00000004"),
+            ),
+            optimizer=HyperballOptimizerConfig(
+                kind=OptimizerKind.ADAMH, learning_rate=peak_lr
+            ),
+            lr_schedule=branch_sched,
+            seq_len=32,
+            global_batch_size=2,
+            total_steps=8,
+            bf16=False,
+            deterministic_debug=True,
+            validate_dataset_schema=False,
+        )
+    )
+    assert res_branch["loaded_from_init"] is True
+    assert res_branch["loaded_checkpoint_step"] == 4
+    assert res_branch["final_step"] == 8
+    b_rows = [
+        json.loads(ln) for ln in branch_metrics.read_text(encoding="utf-8").splitlines()
+    ]
+    assert [r["step"] for r in b_rows] == [4, 5, 6, 7]
+    assert [r["optim/lr"] for r in b_rows] == pytest.approx(
+        [
+            peak_lr * lr_schedule_multiplier(s, total_steps=8, config=branch_sched)
+            for s in range(4, 8)
+        ]
+    )
+    # Parent checkpoint root stays completely unmodified (still at step 4).
+    parent_latest = json.loads((wsm_perm / "latest.json").read_text(encoding="utf-8"))
+    assert parent_latest["step"] == 4
+
+    # Strict DCP load on init_from ignores parent wsm_merges keys but must fail fast on
+    # mismatched optimizer state (AdamH ckpt -> MuonH run) or model architecture.
+    import dataclasses
+
+    from torch.distributed.checkpoint.api import CheckpointException
+
+    with pytest.raises(
+        CheckpointException, match="Missing key in checkpoint state_dict"
+    ):
+        run_training(
+            TrainRunConfig(
+                model_spec=spec,
+                data_prefix=str(ds),
+                metrics_path=tmp_path / "branch_bad_opt.jsonl",
+                checkpoint=CheckpointConfig(
+                    init_from=str(wsm_perm / "step_00000004"),
+                ),
+                optimizer=HyperballOptimizerConfig(
+                    kind=OptimizerKind.MUONH, learning_rate=peak_lr
+                ),
+                lr_schedule=branch_sched,
+                seq_len=32,
+                global_batch_size=2,
+                total_steps=8,
+                bf16=False,
+                deterministic_debug=True,
+                validate_dataset_schema=False,
+            )
+        )
+    with pytest.raises(
+        CheckpointException, match="Missing key in checkpoint state_dict"
+    ):
+        run_training(
+            TrainRunConfig(
+                model_spec=dataclasses.replace(spec, num_hidden_layers=2),
+                data_prefix=str(ds),
+                metrics_path=tmp_path / "branch_bad_model.jsonl",
+                checkpoint=CheckpointConfig(
+                    init_from=str(wsm_perm / "step_00000004"),
+                ),
+                optimizer=HyperballOptimizerConfig(
+                    kind=OptimizerKind.ADAMH, learning_rate=peak_lr
+                ),
+                lr_schedule=branch_sched,
+                seq_len=32,
+                global_batch_size=2,
+                total_steps=8,
+                bf16=False,
+                deterministic_debug=True,
+                validate_dataset_schema=False,
+            )
+        )
+
+
+def test_wsm_multi_accumulator_exact_average_reprojection_and_zero_inactive_state(
+    tmp_path: Path,
+) -> None:
+    torch = pytest.importorskip("torch")
+    pytest.importorskip("transformers")
+    import torch.distributed.checkpoint as dcp
+
+    from marin_dna.models.bimamba_moe.configuration_bimamba_moe import BiMamba2MoeConfig
+    from marin_dna.models.bimamba_moe.modeling_bimamba_moe import BiMamba2MoeForMaskedLM
+    from marin_dna.training.checkpoint_config import CheckpointConfig
+    from marin_dna.training.lr_schedule import (
+        LrScheduleConfig,
+        LrScheduleKind,
+        MergeCurve,
+        MergeWindowConfig,
+        compute_wsm_merge_weights,
+    )
+    from marin_dna.training.merging import load_merged_checkpoint
+    from marin_dna.training.optimizers import (
+        HyperballOptimizerConfig,
+        OptimizerKind,
+        is_hyperball_constrained,
+    )
+    from marin_dna.training.trainer import TrainRunConfig, run_training
+
+    ds = _write_synthetic_parquet_dataset(tmp_path / "ds")
+    spec = _tiny_test_spec()
+
+    # 1. Baseline WSM run with ZERO merge windows saving every step permanently so we
+    #    have exact independent ground-truth snapshots at steps 2, 4, 6, 8.
+    ref_perm = tmp_path / "ref_perm"
+    ref_metrics = tmp_path / "ref_metrics.jsonl"
+    res_ref = run_training(
+        TrainRunConfig(
+            model_spec=spec,
+            data_prefix=str(ds),
+            metrics_path=ref_metrics,
+            checkpoint=CheckpointConfig(
+                permanent_root=str(ref_perm),
+                permanent_every=1,
+            ),
+            optimizer=HyperballOptimizerConfig(
+                kind=OptimizerKind.MUONH, learning_rate=2e-2, adam_lr=5e-3
+            ),
+            lr_schedule=LrScheduleConfig(kind=LrScheduleKind.WSM, warmup_steps=2),
+            seq_len=32,
+            global_batch_size=2,
+            total_steps=8,
+            bf16=False,
+            deterministic_debug=True,
+            validate_dataset_schema=False,
+        )
+    )
+    assert res_ref["merged_checkpoints"] == []
+
+    # Load independent ground-truth model snapshots at steps 2, 4, 6, 8.
+    ref_snaps: dict[int, dict[str, torch.Tensor]] = {}
+    for s in (2, 4, 6, 8):
+        m = BiMamba2MoeForMaskedLM(BiMamba2MoeConfig.from_spec(spec))
+        reader = dcp.FileSystemReader(str(ref_perm / f"step_{s:08d}"))
+        sd = m.state_dict()
+        dcp.load(
+            {"app": {"model": sd}},
+            storage_reader=reader,
+        )
+        ref_snaps[s] = {k: v.detach().float().clone() for k, v in sd.items()}
+
+    # 2. Multi-accumulator WSM run:
+    #    - mid_mean: steps (2, 4), flushes at step 4 (mid-run milestone)
+    #    - end_mean: steps (4, 6, 8), flushes at step 8
+    #    - end_1sqrt: steps (4, 6, 8), flushes at step 8
+    #    - end_1sqrt_reproj: steps (4, 6, 8), reproject_hyperball=True, flushes at step 8
+    perm_root = tmp_path / "wsm_perm"
+    temp_root = tmp_path / "wsm_tmp"
+    wsm_metrics = tmp_path / "wsm_metrics.jsonl"
+    windows = (
+        MergeWindowConfig(
+            name="mid_mean",
+            window_steps=4,
+            snapshot_every=2,
+            curve=MergeCurve.MEAN,
+            target_step=4,
+        ),
+        MergeWindowConfig(
+            name="end_mean",
+            window_steps=6,
+            snapshot_every=2,
+            curve=MergeCurve.MEAN,
+        ),
+        MergeWindowConfig(
+            name="end_1sqrt",
+            window_steps=6,
+            snapshot_every=2,
+            curve=MergeCurve.ONE_MINUS_SQRT,
+        ),
+        MergeWindowConfig(
+            name="end_1sqrt_reproj",
+            window_steps=6,
+            snapshot_every=2,
+            curve=MergeCurve.ONE_MINUS_SQRT,
+            reproject_hyperball=True,
+        ),
+    )
+    res_wsm = run_training(
+        TrainRunConfig(
+            model_spec=spec,
+            data_prefix=str(ds),
+            metrics_path=wsm_metrics,
+            checkpoint=CheckpointConfig(
+                temporary_root=str(temp_root),
+                permanent_root=str(perm_root),
+                temporary_every=1,
+                temporary_keep=10,
+                permanent_every=8,
+            ),
+            optimizer=HyperballOptimizerConfig(
+                kind=OptimizerKind.MUONH, learning_rate=2e-2, adam_lr=5e-3
+            ),
+            lr_schedule=LrScheduleConfig(kind=LrScheduleKind.WSM, warmup_steps=2),
+            merge_windows=windows,
+            seq_len=32,
+            global_batch_size=2,
+            total_steps=8,
+            bf16=False,
+            deterministic_debug=True,
+            validate_dataset_schema=False,
+        )
+    )
+
+    # Live training trajectory is identical (accumulators never touch live weights/optimizer).
+    ref_rows = [
+        json.loads(ln) for ln in ref_metrics.read_text(encoding="utf-8").splitlines()
+    ]
+    wsm_rows = [
+        json.loads(ln) for ln in wsm_metrics.read_text(encoding="utf-8").splitlines()
+    ]
+    assert [r["train/loss"] for r in wsm_rows] == [r["train/loss"] for r in ref_rows]
+
+    # Verify ZERO accumulator state outside active windows in live DCP metadata:
+    # - step 1: before any snapshot -> ZERO wsm_merges keys
+    # - step 2: only mid_mean active (end_* start at step 4)
+    # - step 4: mid_mean JUST flushed (zero state), end_* active
+    # - step 8: all windows flushed -> ZERO wsm_merges keys
+    def _wsm_windows_in_ckpt(ckpt_dir: Path) -> set[str]:
+        meta = dcp.FileSystemReader(str(ckpt_dir)).read_metadata()
+        return {
+            k[len("app.wsm_merges.") :].split(".", 1)[0]
+            for k in meta.state_dict_metadata
+            if k.startswith("app.wsm_merges.")
+        }
+
+    assert _wsm_windows_in_ckpt(temp_root / "step_00000001") == set()
+    assert _wsm_windows_in_ckpt(temp_root / "step_00000002") == {"mid_mean"}
+    assert _wsm_windows_in_ckpt(temp_root / "step_00000004") == {
+        "end_mean",
+        "end_1sqrt",
+        "end_1sqrt_reproj",
+    }
+    assert _wsm_windows_in_ckpt(perm_root / "step_00000008") == set()
+
+    # Verify all 4 weights-only merged artifacts exist under permanent_root/merged/,
+    # contain zero optimizer keys, and match independent weighted-average oracles.
+    by_name = {c["name"]: c for c in res_wsm["merged_checkpoints"]}
+    assert set(by_name.keys()) == {
+        "mid_mean",
+        "end_mean",
+        "end_1sqrt",
+        "end_1sqrt_reproj",
+    }
+
+    for name, snap_steps, curve, reproj in (
+        ("mid_mean", (2, 4), MergeCurve.MEAN, False),
+        ("end_mean", (4, 6, 8), MergeCurve.MEAN, False),
+        ("end_1sqrt", (4, 6, 8), MergeCurve.ONE_MINUS_SQRT, False),
+        ("end_1sqrt_reproj", (4, 6, 8), MergeCurve.ONE_MINUS_SQRT, True),
+    ):
+        uri = by_name[name]["checkpoint_uri"]
+        merged_meta = dcp.FileSystemReader(uri).read_metadata()
+        assert all(k.startswith("model.") for k in merged_meta.state_dict_metadata)
+        assert not any("optimizer" in k for k in merged_meta.state_dict_metadata)
+
+        loaded_model = BiMamba2MoeForMaskedLM(BiMamba2MoeConfig.from_spec(spec))
+        commit = load_merged_checkpoint(loaded_model, uri)
+        assert commit is not None
+        assert commit.name == name
+        assert commit.snapshot_steps == snap_steps
+        assert commit.reproject_hyperball is reproj
+
+        coeffs = compute_wsm_merge_weights(len(snap_steps), curve)
+        loaded_sd = loaded_model.state_dict()
+        param_names = {n for n, _ in loaded_model.named_parameters()}
+        final_live_sd = ref_snaps[snap_steps[-1]]
+
+        # Router bias persistent buffer must be weighted-averaged too.
+        assert "model.layers.0.moe.router_bias" in loaded_sd
+        for k, actual in loaded_sd.items():
+            expected = sum(
+                c * ref_snaps[s][k] for c, s in zip(coeffs, snap_steps, strict=True)
+            )
+            if reproj and k in param_names and is_hyperball_constrained(k, actual):
+                if actual.ndim == 2:
+                    t_norm = final_live_sd[k].norm()
+                    expected = expected * (t_norm / expected.norm())
+                    assert float(actual.float().norm()) == pytest.approx(
+                        float(t_norm), rel=1e-5
+                    )
+                else:
+                    rdims = tuple(range(1, actual.ndim))
+                    t_norm = (
+                        final_live_sd[k].square().sum(dim=rdims, keepdim=True).sqrt()
+                    )
+                    e_norm = expected.square().sum(dim=rdims, keepdim=True).sqrt()
+                    expected = expected * (t_norm / e_norm)
+                    torch.testing.assert_close(
+                        actual.float().square().sum(dim=rdims, keepdim=True).sqrt(),
+                        t_norm,
+                        atol=1e-5,
+                        rtol=1e-5,
+                    )
+            torch.testing.assert_close(actual.float(), expected, atol=1e-5, rtol=1e-5)
+
+
+def test_wsm_hard_kill_and_sigterm_resume_fidelity_across_active_merge_window(
+    tmp_path: Path,
+) -> None:
+    torch = pytest.importorskip("torch")
+    pytest.importorskip("transformers")
+    import signal
+    import time
+
+    from marin_dna.models.bimamba_moe.configuration_bimamba_moe import BiMamba2MoeConfig
+    from marin_dna.models.bimamba_moe.modeling_bimamba_moe import BiMamba2MoeForMaskedLM
+    from marin_dna.training.checkpoint_config import CheckpointConfig
+    from marin_dna.training.lr_schedule import (
+        LrScheduleConfig,
+        LrScheduleKind,
+        MergeCurve,
+        MergeWindowConfig,
+    )
+    from marin_dna.training.merging import load_merged_checkpoint
+    from marin_dna.training.optimizers import HyperballOptimizerConfig, OptimizerKind
+    from marin_dna.training.trainer import TrainRunConfig, run_training
+
+    ds = _write_synthetic_parquet_dataset(tmp_path / "ds")
+    spec = _tiny_test_spec()
+    windows = (
+        MergeWindowConfig(
+            name="w_1sqrt",
+            window_steps=6,
+            snapshot_every=2,
+            curve=MergeCurve.ONE_MINUS_SQRT,
+        ),
+        MergeWindowConfig(
+            name="w_mean_reproj",
+            window_steps=6,
+            snapshot_every=2,
+            curve=MergeCurve.MEAN,
+            reproject_hyperball=True,
+        ),
+    )
+
+    # 1. Uninterrupted reference run (steps 0..8, snapshots at 4, 6, 8).
+    ref_perm = tmp_path / "ref_perm"
+    res_ref = run_training(
+        TrainRunConfig(
+            model_spec=spec,
+            data_prefix=str(ds),
+            metrics_path=tmp_path / "ref.jsonl",
+            checkpoint=CheckpointConfig(permanent_root=str(ref_perm)),
+            optimizer=HyperballOptimizerConfig(
+                kind=OptimizerKind.ADAMH, learning_rate=1e-2
+            ),
+            lr_schedule=LrScheduleConfig(kind=LrScheduleKind.WSM, warmup_steps=1),
+            merge_windows=windows,
+            seq_len=32,
+            global_batch_size=2,
+            total_steps=8,
+            bf16=False,
+            deterministic_debug=True,
+            validate_dataset_schema=False,
+        )
+    )
+    ref_uris = {c["name"]: c["checkpoint_uri"] for c in res_ref["merged_checkpoints"]}
+
+    # 2. Real hard-kill (SIGKILL): temporary_every=2 commits step 4 (mid-window after
+    #    snapshot j=0); kill immediately with SIGKILL after step 5 starts/logs so step 5
+    #    is lost, then resume from temp step 4 and complete step 8.
+    hk_tmp = tmp_path / "hk_tmp"
+    hk_perm = tmp_path / "hk_perm"
+    hk_metrics = tmp_path / "hk.jsonl"
+    repo_src = str(Path(__file__).resolve().parents[2] / "src")
+    hk_child_code = f"""
+import time
+from pathlib import Path
+from marin_dna.models.bimamba_moe.spec import BiMamba2MoeSpec
+from marin_dna.training.checkpoint_config import CheckpointConfig
+from marin_dna.training.lr_schedule import (
+    LrScheduleConfig, LrScheduleKind, MergeCurve, MergeWindowConfig,
+)
+from marin_dna.training.optimizers import HyperballOptimizerConfig, OptimizerKind
+from marin_dna.training.trainer import TrainRunConfig, run_training
+
+spec = BiMamba2MoeSpec(
+    vocab_size=64, hidden_size=64, num_hidden_layers=1, num_heads=2,
+    head_dim=64, expand=2, d_state=16, ngroups=1, d_conv=4, chunk_size=16,
+    num_experts=4, num_experts_per_token=2, moe_intermediate_size=64,
+    shared_expert_intermediate_size=64,
+)
+run_training(TrainRunConfig(
+    model_spec=spec,
+    data_prefix={str(ds)!r},
+    metrics_path=Path({str(hk_metrics)!r}),
+    checkpoint=CheckpointConfig(
+        temporary_root={str(hk_tmp)!r},
+        permanent_root={str(hk_perm)!r},
+        temporary_every=2,
+        temporary_keep=2,
+        save_final=False,
+    ),
+    optimizer=HyperballOptimizerConfig(kind=OptimizerKind.ADAMH, learning_rate=1e-2),
+    lr_schedule=LrScheduleConfig(kind=LrScheduleKind.WSM, warmup_steps=1),
+    merge_windows=(
+        MergeWindowConfig(name="w_1sqrt", window_steps=6, snapshot_every=2, curve=MergeCurve.ONE_MINUS_SQRT),
+        MergeWindowConfig(name="w_mean_reproj", window_steps=6, snapshot_every=2, curve=MergeCurve.MEAN, reproject_hyperball=True),
+    ),
+    seq_len=32,
+    global_batch_size=2,
+    total_steps=8,
+    bf16=False,
+    deterministic_debug=True,
+    validate_dataset_schema=False,
+    max_steps_this_invocation=5,
+))
+time.sleep(60.0)
+"""
+    hk_proc = subprocess.Popen(
+        [sys.executable, "-c", hk_child_code],
+        env={**os.environ, "PYTHONPATH": repo_src},
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        text=True,
+    )
+    hk_deadline = time.monotonic() + 30.0
+    while time.monotonic() < hk_deadline:
+        if (hk_tmp / "latest.json").exists() and hk_metrics.exists():
+            latest_hk = json.loads((hk_tmp / "latest.json").read_text(encoding="utf-8"))
+            hk_lines = [
+                ln
+                for ln in hk_metrics.read_text(encoding="utf-8").splitlines()
+                if ln.strip()
+            ]
+            if int(latest_hk["step"]) == 4 and len(hk_lines) >= 5:
+                break
+        assert hk_proc.poll() is None, hk_proc.communicate()
+        time.sleep(0.02)
+    hk_proc.send_signal(signal.SIGKILL)
+    hk_proc.wait(timeout=10.0)
+    assert hk_proc.returncode == -signal.SIGKILL
+
+    p2 = run_training(
+        TrainRunConfig(
+            model_spec=spec,
+            data_prefix=str(ds),
+            metrics_path=hk_metrics,
+            checkpoint=CheckpointConfig(
+                temporary_root=str(hk_tmp),
+                permanent_root=str(hk_perm),
+                temporary_every=2,
+                temporary_keep=2,
+            ),
+            optimizer=HyperballOptimizerConfig(
+                kind=OptimizerKind.ADAMH, learning_rate=1e-2
+            ),
+            lr_schedule=LrScheduleConfig(kind=LrScheduleKind.WSM, warmup_steps=1),
+            merge_windows=windows,
+            seq_len=32,
+            global_batch_size=2,
+            total_steps=8,
+            bf16=False,
+            deterministic_debug=True,
+            validate_dataset_schema=False,
+        )
+    )
+    assert p2["loaded_checkpoint_step"] == 4
+    assert p2["loaded_checkpoint_tier"] == "temporary"
+    assert p2["final_step"] == 8
+    hk_uris = {c["name"]: c["checkpoint_uri"] for c in p2["merged_checkpoints"]}
+
+    # 3. SIGTERM preemption inside active merge window: trigger real SIGTERM
+    #    deterministically when step 4 (completed_step 5, mid-window [4, 8)) is logged
+    #    so the test cannot race against total_steps=8.
+    sig_tmp = tmp_path / "sig_tmp"
+    sig_perm = tmp_path / "sig_perm"
+    sig_metrics = tmp_path / "sig.jsonl"
+    child_code = f"""
+import os
+import signal
+from pathlib import Path
+from marin_dna.models.bimamba_moe.spec import BiMamba2MoeSpec
+from marin_dna.training.checkpoint_config import CheckpointConfig
+from marin_dna.training.lr_schedule import (
+    LrScheduleConfig, LrScheduleKind, MergeCurve, MergeWindowConfig,
+)
+from marin_dna.training.optimizers import HyperballOptimizerConfig, OptimizerKind
+from marin_dna.training.telemetry import MetricsTracker
+from marin_dna.training.trainer import TrainRunConfig, run_training
+
+_orig_log = MetricsTracker.log
+def _sigterm_on_step_4(self, step, metrics):
+    _orig_log(self, step, metrics)
+    if step == 4:
+        os.kill(os.getpid(), signal.SIGTERM)
+MetricsTracker.log = _sigterm_on_step_4
+
+spec = BiMamba2MoeSpec(
+    vocab_size=64, hidden_size=64, num_hidden_layers=1, num_heads=2,
+    head_dim=64, expand=2, d_state=16, ngroups=1, d_conv=4, chunk_size=16,
+    num_experts=4, num_experts_per_token=2, moe_intermediate_size=64,
+    shared_expert_intermediate_size=64,
+)
+res = run_training(TrainRunConfig(
+    model_spec=spec,
+    data_prefix={str(ds)!r},
+    metrics_path=Path({str(sig_metrics)!r}),
+    checkpoint=CheckpointConfig(
+        temporary_root={str(sig_tmp)!r},
+        permanent_root={str(sig_perm)!r},
+        temporary_every=100,
+    ),
+    optimizer=HyperballOptimizerConfig(kind=OptimizerKind.ADAMH, learning_rate=1e-2),
+    lr_schedule=LrScheduleConfig(kind=LrScheduleKind.WSM, warmup_steps=1),
+    merge_windows=(
+        MergeWindowConfig(name="w_1sqrt", window_steps=6, snapshot_every=2, curve=MergeCurve.ONE_MINUS_SQRT),
+        MergeWindowConfig(name="w_mean_reproj", window_steps=6, snapshot_every=2, curve=MergeCurve.MEAN, reproject_hyperball=True),
+    ),
+    seq_len=32,
+    global_batch_size=2,
+    total_steps=8,
+    bf16=False,
+    deterministic_debug=True,
+    validate_dataset_schema=False,
+))
+assert res["preempted"] is True
+assert res["final_step"] == 5
+"""
+    proc = subprocess.Popen(
+        [sys.executable, "-c", child_code],
+        env={**os.environ, "PYTHONPATH": repo_src},
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        text=True,
+    )
+    _stdout, stderr = proc.communicate(timeout=30.0)
+    assert proc.returncode == 0, stderr
+
+    res_sig = run_training(
+        TrainRunConfig(
+            model_spec=spec,
+            data_prefix=str(ds),
+            metrics_path=sig_metrics,
+            checkpoint=CheckpointConfig(
+                temporary_root=str(sig_tmp),
+                permanent_root=str(sig_perm),
+                temporary_every=100,
+            ),
+            optimizer=HyperballOptimizerConfig(
+                kind=OptimizerKind.ADAMH, learning_rate=1e-2
+            ),
+            lr_schedule=LrScheduleConfig(kind=LrScheduleKind.WSM, warmup_steps=1),
+            merge_windows=windows,
+            seq_len=32,
+            global_batch_size=2,
+            total_steps=8,
+            bf16=False,
+            deterministic_debug=True,
+            validate_dataset_schema=False,
+        )
+    )
+    assert res_sig["loaded_checkpoint_step"] == 5
+    assert res_sig["final_step"] == 8
+    sig_uris = {c["name"]: c["checkpoint_uri"] for c in res_sig["merged_checkpoints"]}
+
+    # Bitwise-identical merged weights across uninterrupted, hard-kill resume, and SIGTERM resume.
+    for name in ("w_1sqrt", "w_mean_reproj"):
+        m_ref = BiMamba2MoeForMaskedLM(BiMamba2MoeConfig.from_spec(spec))
+        m_hk = BiMamba2MoeForMaskedLM(BiMamba2MoeConfig.from_spec(spec))
+        m_sig = BiMamba2MoeForMaskedLM(BiMamba2MoeConfig.from_spec(spec))
+        load_merged_checkpoint(m_ref, ref_uris[name])
+        load_merged_checkpoint(m_hk, hk_uris[name])
+        load_merged_checkpoint(m_sig, sig_uris[name])
+        for k, v_ref in m_ref.state_dict().items():
+            assert torch.equal(v_ref, m_hk.state_dict()[k]), (
+                f"hard-kill mismatch on {name}.{k}"
+            )
+            assert torch.equal(v_ref, m_sig.state_dict()[k]), (
+                f"sigterm mismatch on {name}.{k}"
+            )
+
+    # Missing active merge state on resume must fail fast.
+    with pytest.raises(ValueError, match="missing active WSM merge state"):
+        run_training(
+            TrainRunConfig(
+                model_spec=spec,
+                data_prefix=str(ds),
+                metrics_path=tmp_path / "mismatch.jsonl",
+                checkpoint=CheckpointConfig(
+                    temporary_root=str(hk_tmp),
+                    permanent_root=str(tmp_path / "mismatch_perm"),
+                    temporary_every=2,
+                ),
+                optimizer=HyperballOptimizerConfig(
+                    kind=OptimizerKind.ADAMH, learning_rate=1e-2
+                ),
+                lr_schedule=LrScheduleConfig(kind=LrScheduleKind.WSM, warmup_steps=1),
+                merge_windows=(
+                    MergeWindowConfig(
+                        name="brand_new_window",
+                        window_steps=6,
+                        snapshot_every=2,
+                        curve=MergeCurve.MEAN,
+                    ),
+                ),
+                seq_len=32,
+                global_batch_size=2,
+                total_steps=8,
+                bf16=False,
+                deterministic_debug=True,
+                validate_dataset_schema=False,
+            )
+        )
+
+    # Changing curve or (window_steps, snapshot_every) mid-window (even when count/last at
+    # step 5 match!) must fail fast instead of mixing incompatible Theorem 3.1 weights.
+    for mutated_w1 in (
+        MergeWindowConfig(
+            name="w_1sqrt",
+            window_steps=6,
+            snapshot_every=2,
+            curve=MergeCurve.MEAN,
+        ),
+        MergeWindowConfig(
+            name="w_1sqrt",
+            window_steps=5,
+            snapshot_every=4,
+            curve=MergeCurve.ONE_MINUS_SQRT,
+        ),
+    ):
+        with pytest.raises(ValueError, match="Checkpoint merge config mismatch"):
+            run_training(
+                TrainRunConfig(
+                    model_spec=spec,
+                    data_prefix=str(ds),
+                    metrics_path=tmp_path / "mutated_merge.jsonl",
+                    checkpoint=CheckpointConfig(
+                        temporary_root=str(sig_tmp),
+                        permanent_root=str(tmp_path / "mutated_perm"),
+                        temporary_every=100,
+                    ),
+                    optimizer=HyperballOptimizerConfig(
+                        kind=OptimizerKind.ADAMH, learning_rate=1e-2
+                    ),
+                    lr_schedule=LrScheduleConfig(
+                        kind=LrScheduleKind.WSM, warmup_steps=1
+                    ),
+                    merge_windows=(mutated_w1, windows[1]),
+                    seq_len=32,
+                    global_batch_size=2,
+                    total_steps=8,
+                    bf16=False,
+                    deterministic_debug=True,
+                    validate_dataset_schema=False,
+                )
+            )
+
+
+def _fsdp_ep_wsm_worker(
+    rank: int,
+    dp: int,
+    ep: int,
+    port: int,
+    ds_root: str,
+    ref_perm: str,
+    res_tmp: str,
+    res_perm: str,
+    out_file: str,
+) -> None:
+    import dataclasses
+
+    import torch
+    import torch.distributed as dist
+
+    from marin_dna.backends.distributed import ParallelConfig, build_parallel_mesh
+    from marin_dna.backends.engine import apply_fsdp2, export_canonical_state_dict
+    from marin_dna.models.bimamba_moe.configuration_bimamba_moe import BiMamba2MoeConfig
+    from marin_dna.models.bimamba_moe.modeling_bimamba_moe import BiMamba2MoeForMaskedLM
+    from marin_dna.training.checkpoint_config import CheckpointConfig
+    from marin_dna.training.lr_schedule import (
+        LrScheduleConfig,
+        LrScheduleKind,
+        MergeCurve,
+        MergeWindowConfig,
+    )
+    from marin_dna.training.merging import load_merged_checkpoint
+    from marin_dna.training.optimizers import HyperballOptimizerConfig, OptimizerKind
+    from marin_dna.training.trainer import TrainRunConfig, run_training
+
+    os.environ["MASTER_ADDR"] = "127.0.0.1"
+    os.environ["MASTER_PORT"] = str(port)
+    dist.init_process_group("gloo", rank=rank, world_size=dp)
+    try:
+        spec = _tiny_test_spec()
+        windows = (
+            MergeWindowConfig(
+                name="mid_mean",
+                window_steps=4,
+                snapshot_every=2,
+                curve=MergeCurve.MEAN,
+                target_step=4,
+            ),
+            MergeWindowConfig(
+                name="end_1sqrt_reproj",
+                window_steps=6,
+                snapshot_every=2,
+                curve=MergeCurve.ONE_MINUS_SQRT,
+                reproject_hyperball=True,
+            ),
+        )
+        ref_res = run_training(
+            TrainRunConfig(
+                model_spec=spec,
+                data_prefix=ds_root,
+                metrics_path=Path(ref_perm) / "metrics.jsonl",
+                parallel=ParallelConfig(dp=dp, cp=1, ep=ep),
+                checkpoint=CheckpointConfig(permanent_root=ref_perm),
+                optimizer=HyperballOptimizerConfig(
+                    kind=OptimizerKind.ADAMH, learning_rate=2e-2
+                ),
+                lr_schedule=LrScheduleConfig(kind=LrScheduleKind.WSM, warmup_steps=1),
+                merge_windows=windows,
+                seq_len=32,
+                global_batch_size=dp,
+                total_steps=8,
+                bf16=False,
+                deterministic_debug=True,
+                validate_dataset_schema=False,
+            )
+        )
+
+        # Interrupted run: stops at step 5 (temp ckpt at step 4), resumes to step 8.
+        res_cfg = TrainRunConfig(
+            model_spec=spec,
+            data_prefix=ds_root,
+            metrics_path=Path(res_perm) / "metrics.jsonl",
+            parallel=ParallelConfig(dp=dp, cp=1, ep=ep),
+            checkpoint=CheckpointConfig(
+                temporary_root=res_tmp,
+                permanent_root=res_perm,
+                temporary_every=2,
+                temporary_keep=2,
+                save_final=False,
+            ),
+            optimizer=HyperballOptimizerConfig(
+                kind=OptimizerKind.ADAMH, learning_rate=2e-2
+            ),
+            lr_schedule=LrScheduleConfig(kind=LrScheduleKind.WSM, warmup_steps=1),
+            merge_windows=windows,
+            seq_len=32,
+            global_batch_size=dp,
+            total_steps=8,
+            bf16=False,
+            deterministic_debug=True,
+            validate_dataset_schema=False,
+            max_steps_this_invocation=5,
+        )
+        p1 = run_training(res_cfg)
+        p2 = run_training(dataclasses.replace(res_cfg, max_steps_this_invocation=None))
+
+        # Load merged checkpoint back into a fresh FSDP2+EP model and gather canonical state_dict.
+        mesh = build_parallel_mesh(
+            ParallelConfig(dp=dp, cp=1, ep=ep), device_type="cpu"
+        )
+        ref_uri = next(
+            c["checkpoint_uri"]
+            for c in ref_res["merged_checkpoints"]
+            if c["name"] == "end_1sqrt_reproj"
+        )
+        res_uri = next(
+            c["checkpoint_uri"]
+            for c in p2["merged_checkpoints"]
+            if c["name"] == "end_1sqrt_reproj"
+        )
+        m_ref_sharded = BiMamba2MoeForMaskedLM(BiMamba2MoeConfig.from_spec(spec))
+        apply_fsdp2(
+            m_ref_sharded, mesh, param_dtype=torch.float32, reduce_dtype=torch.float32
+        )
+        load_merged_checkpoint(
+            m_ref_sharded,
+            ref_uri,
+            parallel_mesh=mesh,
+            global_num_experts=spec.num_experts,
+        )
+        sd_ref_sharded = export_canonical_state_dict(m_ref_sharded, mesh)
+
+        m_res_sharded = BiMamba2MoeForMaskedLM(BiMamba2MoeConfig.from_spec(spec))
+        apply_fsdp2(
+            m_res_sharded, mesh, param_dtype=torch.float32, reduce_dtype=torch.float32
+        )
+        load_merged_checkpoint(
+            m_res_sharded,
+            res_uri,
+            parallel_mesh=mesh,
+            global_num_experts=spec.num_experts,
+        )
+        sd_res_sharded = export_canonical_state_dict(m_res_sharded, mesh)
+
+        if rank == 0:
+            torch.save(
+                {
+                    "p1_step": p1["final_step"],
+                    "p2_loaded": p2["loaded_checkpoint_step"],
+                    "ref_uri": ref_uri,
+                    "sd_ref_sharded": sd_ref_sharded,
+                    "sd_res_sharded": sd_res_sharded,
+                },
+                out_file,
+            )
+    finally:
+        dist.destroy_process_group()
+
+
+def test_fsdp2_ep_wsm_multi_accumulator_resume_and_cross_topology_merged_load(
+    tmp_path: Path,
+) -> None:
+    torch = pytest.importorskip("torch")
+    pytest.importorskip("transformers")
+    import torch.multiprocessing as mp
+
+    from marin_dna.models.bimamba_moe.configuration_bimamba_moe import BiMamba2MoeConfig
+    from marin_dna.models.bimamba_moe.modeling_bimamba_moe import BiMamba2MoeForMaskedLM
+    from marin_dna.training.merging import load_merged_checkpoint
+
+    ds = _write_synthetic_parquet_dataset(tmp_path / "ds")
+    ref_perm = tmp_path / "ref_perm"
+    res_tmp = tmp_path / "res_tmp"
+    res_perm = tmp_path / "res_perm"
+    out_file = tmp_path / "fsdp_wsm.pt"
+
+    mp.spawn(
+        _fsdp_ep_wsm_worker,
+        args=(
+            2,
+            2,
+            _free_tcp_port(),
+            str(ds),
+            str(ref_perm),
+            str(res_tmp),
+            str(res_perm),
+            str(out_file),
+        ),
+        nprocs=2,
+        join=True,
+    )
+
+    payload = torch.load(out_file, weights_only=False)
+    assert payload["p1_step"] == 5
+    assert payload["p2_loaded"] == 4
+    sd_ref = payload["sd_ref_sharded"]
+    sd_res = payload["sd_res_sharded"]
+    for k, v in sd_ref.items():
+        assert torch.equal(v, sd_res[k]), f"FSDP2+EP resume mismatch on {k}"
+
+    # Cross-topology load: load FSDP2+EP merged artifact into an unsharded single-rank model.
+    spec = _tiny_test_spec()
+    unsharded = BiMamba2MoeForMaskedLM(BiMamba2MoeConfig.from_spec(spec))
+    commit = load_merged_checkpoint(unsharded, payload["ref_uri"])
+    assert commit is not None
+    assert commit.reproject_hyperball is True
+    for k, v in sd_ref.items():
+        assert torch.equal(v, unsharded.state_dict()[k]), (
+            f"cross-topology load mismatch on {k}"
+        )

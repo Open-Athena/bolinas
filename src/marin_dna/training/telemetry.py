@@ -3,6 +3,7 @@
 import json
 import math
 import time
+from collections.abc import Sequence
 from dataclasses import asdict
 from pathlib import Path
 from typing import Any
@@ -10,6 +11,7 @@ from typing import Any
 from marin_dna.models.bimamba_moe.flops import FlopBreakdown
 from marin_dna.models.bimamba_moe.spec import BiMamba2MoeSpec
 from marin_dna.training.checkpoint_config import CheckpointConfig
+from marin_dna.training.lr_schedule import LrScheduleConfig, MergeWindowConfig
 
 
 def compute_step_metrics(
@@ -79,12 +81,15 @@ def build_run_metadata(
     optimizer_name: str,
     seq_len: int,
     global_batch_tokens: int,
+    total_steps: int,
+    lr_schedule: LrScheduleConfig,
+    merge_windows: Sequence[MergeWindowConfig],
     checkpoint: CheckpointConfig,
     git_sha: str,
     gpu_type: str,
     world_size: int,
 ) -> dict[str, Any]:
-    """Build exact wandb.config / run manifest metadata required by Spec §4."""
+    """Build static wandb.config / run manifest metadata."""
     return {
         "model": {
             **asdict(model_spec),
@@ -105,6 +110,29 @@ def build_run_metadata(
             "optimizer": optimizer_name,
             "seq_len": seq_len,
             "global_batch_tokens": global_batch_tokens,
+            "total_steps": total_steps,
+            "lr_schedule": {
+                "kind": lr_schedule.kind.value,
+                "warmup_steps": lr_schedule.warmup_steps,
+                "decay_steps": lr_schedule.decay_steps,
+                "decay_curve": (
+                    lr_schedule.decay_curve.value
+                    if lr_schedule.decay_curve is not None
+                    else None
+                ),
+                "min_lr_ratio": lr_schedule.min_lr_ratio,
+            },
+            "merge_windows": [
+                {
+                    "name": w.name,
+                    "curve": w.curve.value,
+                    "window_steps": w.window_steps,
+                    "snapshot_every": w.snapshot_every,
+                    "target_step": w.resolve_target_step(total_steps),
+                    "reproject_hyperball": w.reproject_hyperball,
+                }
+                for w in merge_windows
+            ],
         },
         "checkpoint": {
             "enabled": checkpoint.is_enabled,
@@ -114,6 +142,7 @@ def build_run_metadata(
             "permanent_root": checkpoint.permanent_root,
             "permanent_every": checkpoint.permanent_every,
             "save_final": bool(checkpoint.save_final),
+            "init_from": checkpoint.init_from,
         },
         "run": {
             "git_sha": git_sha,

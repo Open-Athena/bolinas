@@ -54,6 +54,7 @@ class CheckpointConfig:
 
     temporary_root: str | None = None
     permanent_root: str | None = None
+    init_from: str | None = None
     temporary_every: int = 0
     temporary_keep: int = 3
     permanent_every: int = 0
@@ -75,6 +76,12 @@ class CheckpointConfig:
                 normalize_checkpoint_root(
                     self.permanent_root, field_name="permanent_root"
                 ),
+            )
+        if self.init_from is not None:
+            object.__setattr__(
+                self,
+                "init_from",
+                normalize_checkpoint_root(self.init_from, field_name="init_from"),
             )
         if self.temporary_every < 0:
             raise ValueError(

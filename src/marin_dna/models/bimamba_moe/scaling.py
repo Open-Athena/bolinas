@@ -15,6 +15,9 @@ DEFAULT_SEQ_LEN = 8192
 DEFAULT_MIN_BATCH_SIZE = 32
 DEFAULT_TARGET_STEPS = 2**14
 DEFAULT_CHINCHILLA_TOKENS_PER_DENSE_PARAM = 20.0
+DEFAULT_WSD_MIN_LR_RATIO = 0.05
+_SUPPORTED_LR_SCHEDULES = ("wsm", "wsd")
+_SUPPORTED_WSD_DECAY_CURVES = ("linear", "1-sqrt")
 
 
 def _round_to_power_of_two(x: float) -> int:
@@ -38,9 +41,11 @@ class ScaledTrainConfig:
     beta1: float
     beta2: float
     epsilon: float
-    warmup_fraction: float
-    min_lr_ratio: float
+    warmup_steps: int
     lr_schedule: str
+    decay_steps: int | None = None
+    decay_curve: str | None = None
+    min_lr_ratio: float | None = None
 
 
 @dataclass(frozen=True)
@@ -91,11 +96,54 @@ class ScalingHeuristic:
     max_beta2: float = 0.9999
     max_learning_rate: float = 0.05
     warmup_fraction: float = 0.01
-    min_lr_ratio: float = 0.05
-    lr_schedule: str = "linear"
+    lr_schedule: str = "wsm"
+    decay_fraction: float | None = None
+    decay_curve: str | None = None
+    min_lr_ratio: float | None = None
 
     target_steps: int = DEFAULT_TARGET_STEPS
     min_batch_size: int = DEFAULT_MIN_BATCH_SIZE
+
+    def __post_init__(self) -> None:
+        if self.lr_schedule not in _SUPPORTED_LR_SCHEDULES:
+            raise ValueError(
+                f"lr_schedule must be one of {_SUPPORTED_LR_SCHEDULES}, got {self.lr_schedule!r}"
+            )
+        if not (0.0 <= self.warmup_fraction < 1.0):
+            raise ValueError(
+                f"warmup_fraction must be in [0.0, 1.0), got {self.warmup_fraction!r}"
+            )
+        if self.lr_schedule == "wsm":
+            if (
+                self.decay_fraction is not None
+                or self.decay_curve is not None
+                or self.min_lr_ratio is not None
+            ):
+                raise ValueError(
+                    "WSM schedule does not accept decay_fraction, decay_curve, or min_lr_ratio"
+                )
+            return
+        if self.decay_fraction is None or not (0.0 < self.decay_fraction <= 1.0):
+            raise ValueError(
+                f"WSD schedule requires decay_fraction in (0.0, 1.0], got {self.decay_fraction!r}"
+            )
+        if self.warmup_fraction + self.decay_fraction > 1.0:
+            raise ValueError(
+                f"WSD warmup_fraction ({self.warmup_fraction}) + decay_fraction "
+                f"({self.decay_fraction}) cannot exceed 1.0"
+            )
+        if self.decay_curve is None:
+            object.__setattr__(self, "decay_curve", "linear")
+        elif self.decay_curve not in _SUPPORTED_WSD_DECAY_CURVES:
+            raise ValueError(
+                f"decay_curve must be one of {_SUPPORTED_WSD_DECAY_CURVES}, got {self.decay_curve!r}"
+            )
+        if self.min_lr_ratio is None:
+            object.__setattr__(self, "min_lr_ratio", DEFAULT_WSD_MIN_LR_RATIO)
+        elif not (0.0 <= self.min_lr_ratio <= 1.0):
+            raise ValueError(
+                f"min_lr_ratio must be in [0.0, 1.0], got {self.min_lr_ratio!r}"
+            )
 
     def build_model_spec(self, hidden_size: int) -> BiMamba2MoeSpec:
         """Construct the deterministic BiMamba2MoeSpec for a given hidden dimension."""
@@ -193,6 +241,19 @@ class ScalingHeuristic:
         )
         epsilon = self.epsilon_coeff * math.sqrt(tokens / tokens_per_batch)
 
+        warmup_steps = (
+            max(1, round(num_steps * self.warmup_fraction))
+            if self.warmup_fraction > 0.0
+            else 0
+        )
+        decay_steps: int | None = None
+        if self.lr_schedule == "wsd":
+            assert self.decay_fraction is not None
+            decay_steps = max(1, round(num_steps * self.decay_fraction))
+            if warmup_steps + decay_steps > num_steps:
+                decay_steps = max(1, num_steps - warmup_steps)
+                warmup_steps = min(warmup_steps, num_steps - decay_steps)
+
         train_config = ScaledTrainConfig(
             target_flops=target_flops,
             tokens=tokens,
@@ -205,9 +266,11 @@ class ScalingHeuristic:
             beta1=self.beta1,
             beta2=beta2,
             epsilon=epsilon,
-            warmup_fraction=self.warmup_fraction,
-            min_lr_ratio=self.min_lr_ratio,
+            warmup_steps=warmup_steps,
             lr_schedule=self.lr_schedule,
+            decay_steps=decay_steps,
+            decay_curve=self.decay_curve,
+            min_lr_ratio=self.min_lr_ratio,
         )
         return ScalingRecommendation(
             model_spec=model_spec,
