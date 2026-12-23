@@ -3,6 +3,15 @@
 import math
 from dataclasses import dataclass
 
+DEFAULT_CONV_INITIALIZER_RANGE = 0.02
+
+
+def default_initializer_range(hidden_size: int) -> float:
+    """Width-scaled default init std: 0.5 / sqrt(d)."""
+    if hidden_size <= 0:
+        raise ValueError(f"hidden_size must be positive, got {hidden_size}")
+    return 0.5 / math.sqrt(hidden_size)
+
 
 @dataclass(frozen=True)
 class BiMamba2MoeSpec:
@@ -26,7 +35,8 @@ class BiMamba2MoeSpec:
     conv_bias: bool = True
     norm_before_gate: bool = False
     tie_word_embeddings: bool = False
-    initializer_range: float = 0.02
+    initializer_range: float | None = None
+    conv_initializer_range: float = DEFAULT_CONV_INITIALIZER_RANGE
     routing_renorm_sum: float = 2.5
 
     def __post_init__(self) -> None:
@@ -74,6 +84,24 @@ class BiMamba2MoeSpec:
                 "shared_expert_intermediate_size must be non-negative, got "
                 f"{self.shared_expert_intermediate_size}"
             )
+        if self.initializer_range is None:
+            object.__setattr__(
+                self,
+                "initializer_range",
+                default_initializer_range(self.hidden_size),
+            )
+        elif not math.isfinite(self.initializer_range) or self.initializer_range <= 0.0:
+            raise ValueError(
+                f"initializer_range must be positive and finite, got {self.initializer_range}"
+            )
+        if (
+            not math.isfinite(self.conv_initializer_range)
+            or self.conv_initializer_range <= 0.0
+        ):
+            raise ValueError(
+                "conv_initializer_range must be positive and finite, got "
+                f"{self.conv_initializer_range}"
+            )
 
     @property
     def d_inner(self) -> int:
@@ -94,8 +122,8 @@ def medium_bimamba_moe_spec() -> BiMamba2MoeSpec:
 
 
 def default_moe_intermediate_size(hidden_size: int) -> int:
-    """Marin expert FFN width: ceil((d / 2) / 128) * 128."""
-    return math.ceil((hidden_size / 2) / 128) * 128
+    """Marin expert FFN width: ceil((d / 2) / 64) * 64."""
+    return math.ceil((hidden_size / 2) / 64) * 64
 
 
 def default_num_layers(hidden_size: int) -> int:

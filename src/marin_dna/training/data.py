@@ -1,11 +1,14 @@
 """Bitwise-deterministic (seed, global_step, sample_idx) Parquet streaming & MLM replay."""
 
+import fcntl
 import hashlib
 import json
 import multiprocessing as mp
+import os
 import queue as queue_mod
 import signal
 import threading
+import time
 from collections import OrderedDict, deque
 from concurrent.futures import Future, ThreadPoolExecutor
 from dataclasses import dataclass
@@ -14,6 +17,7 @@ from typing import Any, Self
 
 import numpy as np
 import pyarrow as pa
+import pyarrow.ipc as pa_ipc
 import pyarrow.parquet as pq
 
 from marin_dna.models.bimamba_moe.tokenization import (
@@ -476,55 +480,138 @@ def load_shard_manifest(
     return list(info.shards), list(info.eligible_strata)
 
 
-class DeterministicParquetSampler:
-    """World-size-invariant, restart-invariant deterministic DNA MLM batch sampler."""
+_DEFAULT_LOCAL_CACHE_MAX_BYTES = 6 * 1024 * 1024 * 1024
+_CACHE_UTIME_MIN_INTERVAL_S = 30.0
+_CACHE_EVICT_PROTECT_AGE_S = 10.0
+
+_RowGroupEntry = tuple[pa.Array, np.ndarray | None, memoryview | None, int, Any]
+
+
+def _extract_string_array_views(arr: pa.Array, owner: Any = None) -> _RowGroupEntry:
+    offsets: np.ndarray | None = None
+    values_mv: memoryview | None = None
+    if arr.null_count == 0 and (
+        pa.types.is_string(arr.type) or pa.types.is_large_string(arr.type)
+    ):
+        bufs = arr.buffers()
+        if len(bufs) >= 3 and bufs[1] is not None and bufs[2] is not None:
+            off_dtype = np.int64 if pa.types.is_large_string(arr.type) else np.int32
+            offsets = np.frombuffer(bufs[1], dtype=off_dtype)
+            values_mv = memoryview(bufs[2])
+    return (arr, offsets, values_mv, int(arr.offset), owner)
+
+
+def _stratum_salt_64(stratum: str) -> int:
+    digest = hashlib.sha256(stratum.encode("utf-8")).digest()
+    return int.from_bytes(digest[:8], "little")
+
+
+def _shard_cache_key(shard: ParquetShardInfo) -> str:
+    raw = f"{shard.uri}\0{shard.size_bytes}\0{shard.records}".encode()
+    return hashlib.sha256(raw).hexdigest()[:24]
+
+
+def _maybe_evict_disk_cache(
+    cache_dir: Path,
+    *,
+    max_bytes: int,
+    protect_path: Path,
+) -> None:
+    if max_bytes <= 0:
+        return
+    lock_path = cache_dir / ".evict.lock"
+    try:
+        with lock_path.open("a+", encoding="utf-8") as lock_fh:
+            try:
+                fcntl.flock(lock_fh.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except BlockingIOError:
+                return
+            try:
+                now = time.time()
+                entries: list[tuple[float, int, Path]] = []
+                total_bytes = 0
+                for p in cache_dir.glob("*.arrow"):
+                    try:
+                        st = p.stat()
+                    except FileNotFoundError:
+                        continue
+                    total_bytes += st.st_size
+                    entries.append((st.st_mtime, st.st_size, p))
+                if total_bytes <= max_bytes:
+                    return
+                target_bytes = int(max_bytes * 0.85)
+                entries.sort(key=lambda item: item[0])
+                for mtime, sz, path in entries:
+                    if total_bytes <= target_bytes:
+                        break
+                    if (
+                        path == protect_path
+                        or (now - mtime) < _CACHE_EVICT_PROTECT_AGE_S
+                    ):
+                        continue
+                    try:
+                        path.unlink()
+                        total_bytes -= sz
+                    except OSError:
+                        continue
+            finally:
+                fcntl.flock(lock_fh.fileno(), fcntl.LOCK_UN)
+    except OSError:
+        return
+
+
+class _SharedRowGroupStore:
+    """Thread-safe RAM + optional node-shared Arrow IPC mmap cache for Parquet row groups."""
 
     def __init__(
         self,
-        shards: list[ParquetShardInfo] | tuple[ParquetShardInfo, ...],
         *,
-        seed: int = 42,
-        seq_len: int = 8192,
-        steps_per_shard: int = 1,
-        mask_prob: float = 0.15,
-        rc_prob: float = 0.50,
         validate_schema: bool = True,
+        max_ram_entries: int = 24,
+        local_cache_dir: Path | None = None,
+        local_cache_max_bytes: int = _DEFAULT_LOCAL_CACHE_MAX_BYTES,
     ) -> None:
-        if not shards:
-            raise ValueError("shards must be non-empty")
-        self.shards = list(shards)
-        self.seed = seed
-        self.seq_len = seq_len
-        self.steps_per_shard = max(1, steps_per_shard)
-        self.mask_prob = mask_prob
-        self.rc_prob = rc_prob
-        self.validate_schema = validate_schema
+        self._validate_schema = validate_schema
+        self._max_ram_entries = max(1, int(max_ram_entries))
+        self._local_cache_dir = local_cache_dir
+        self._local_cache_max_bytes = int(local_cache_max_bytes)
 
-        weights = np.array(
-            [max(1, s.actual_tokens) for s in self.shards], dtype=np.float64
-        )
-        self.cdf = np.cumsum(weights) / float(np.sum(weights))
-
-        self._pf_cache: OrderedDict[str, tuple[pq.ParquetFile, Any]] = OrderedDict()
-        self._rg_cache: OrderedDict[
-            tuple[str, int], tuple[pa.Array, np.ndarray | None, memoryview | None, int]
-        ] = OrderedDict()
+        self._lock = threading.Lock()
+        self._key_locks: dict[str, threading.Lock] = {}
+        self._num_rgs_cache: dict[str, int] = {}
+        self._rg_cache: OrderedDict[tuple[str, int], _RowGroupEntry] = OrderedDict()
+        self._pf_tls = threading.local()
+        self._pf_handles_lock = threading.Lock()
+        self._all_pf_caches: list[OrderedDict[str, tuple[pq.ParquetFile, Any]]] = []
         self._validated_uris: set[str] = set()
-        self.touched_shards: set[str] = set()
-        self.touched_strata: set[str] = set()
 
-    def close(self) -> None:
-        """Close cached open Parquet/StoragePath file context managers."""
-        for _pf, open_file in self._pf_cache.values():
-            if open_file is not None:
-                open_file.__exit__(None, None, None)
-        self._pf_cache.clear()
-        self._rg_cache.clear()
+        if self._local_cache_dir is not None:
+            self._local_cache_dir.mkdir(parents=True, exist_ok=True)
+
+    def _get_key_lock(self, key: str) -> threading.Lock:
+        with self._lock:
+            lock = self._key_locks.get(key)
+            if lock is None:
+                lock = threading.Lock()
+                self._key_locks[key] = lock
+            return lock
+
+    def _thread_pf_cache(self) -> OrderedDict[str, tuple[pq.ParquetFile, Any]]:
+        cache: OrderedDict[str, tuple[pq.ParquetFile, Any]] | None = getattr(
+            self._pf_tls, "pf_cache", None
+        )
+        if cache is None:
+            cache = OrderedDict()
+            self._pf_tls.pf_cache = cache
+            with self._pf_handles_lock:
+                self._all_pf_caches.append(cache)
+        return cache
 
     def _open_parquet(self, uri: str) -> pq.ParquetFile:
-        cached = self._pf_cache.get(uri)
+        pf_cache = self._thread_pf_cache()
+        cached = pf_cache.get(uri)
         if cached is not None:
-            self._pf_cache.move_to_end(uri)
+            pf_cache.move_to_end(uri)
             return cached[0]
         open_file: Any = None
         if uri.startswith("s3://"):
@@ -540,57 +627,300 @@ class DeterministicParquetSampler:
         else:
             pf = pq.ParquetFile(uri)
         try:
-            if self.validate_schema and uri not in self._validated_uris:
+            if self._validate_schema and uri not in self._validated_uris:
                 validate_phase1_parquet_schema(pf.schema_arrow, uri)
                 self._validated_uris.add(uri)
         except Exception:
             if open_file is not None:
                 open_file.__exit__(None, None, None)
             raise
-        self._pf_cache[uri] = (pf, open_file)
-        if len(self._pf_cache) > 32:
-            _, (_evicted_pf, evicted_open_file) = self._pf_cache.popitem(last=False)
+        pf_cache[uri] = (pf, open_file)
+        if len(pf_cache) > 32:
+            _, (_evicted_pf, evicted_open_file) = pf_cache.popitem(last=False)
             if evicted_open_file is not None:
                 evicted_open_file.__exit__(None, None, None)
         return pf
 
-    def _read_row_group_array(
-        self, uri: str, rg_idx: int
-    ) -> tuple[pa.Array, np.ndarray | None, memoryview | None, int]:
-        key = (uri, rg_idx)
-        cached = self._rg_cache.get(key)
-        if cached is not None:
-            self._rg_cache.move_to_end(key)
-            return cached
-        pf = self._open_parquet(uri)
-        # use_threads=False avoids PyArrow spawning internal threads per prefetch worker.
-        table = pf.read_row_group(rg_idx, columns=["text"], use_threads=False)
-        arr = table.column("text").combine_chunks()
-        offsets: np.ndarray | None = None
-        values_mv: memoryview | None = None
-        if arr.null_count == 0 and (
-            pa.types.is_string(arr.type) or pa.types.is_large_string(arr.type)
-        ):
-            bufs = arr.buffers()
-            if len(bufs) >= 3 and bufs[1] is not None and bufs[2] is not None:
-                off_dtype = np.int64 if pa.types.is_large_string(arr.type) else np.int32
-                offsets = np.frombuffer(bufs[1], dtype=off_dtype)
-                values_mv = memoryview(bufs[2])
-        entry = (arr, offsets, values_mv, int(arr.offset))
-        self._rg_cache[key] = entry
-        if len(self._rg_cache) > 2:
-            self._rg_cache.popitem(last=False)
+    def _use_disk_cache(self, shard: ParquetShardInfo) -> bool:
+        return self._local_cache_dir is not None and shard.uri.startswith("s3://")
+
+    def get_num_row_groups(self, shard: ParquetShardInfo) -> int:
+        with self._lock:
+            cached = self._num_rgs_cache.get(shard.uri)
+            if cached is not None:
+                return cached
+
+        key_lock = self._get_key_lock(f"meta:{shard.uri}")
+        with key_lock:
+            with self._lock:
+                cached = self._num_rgs_cache.get(shard.uri)
+                if cached is not None:
+                    return cached
+
+            if self._use_disk_cache(shard):
+                assert self._local_cache_dir is not None
+                skey = _shard_cache_key(shard)
+                meta_path = self._local_cache_dir / f"{skey}.meta.json"
+                if meta_path.exists():
+                    try:
+                        payload = json.loads(meta_path.read_text(encoding="utf-8"))
+                        if not self._validate_schema or bool(
+                            payload.get("schema_valid", False)
+                        ):
+                            num_rgs = max(1, int(payload["num_row_groups"]))
+                            with self._lock:
+                                self._num_rgs_cache[shard.uri] = num_rgs
+                            return num_rgs
+                    except (OSError, ValueError, KeyError):
+                        pass
+
+                lock_path = self._local_cache_dir / f"{skey}.meta.lock"
+                with lock_path.open("a+", encoding="utf-8") as lock_fh:
+                    fcntl.flock(lock_fh.fileno(), fcntl.LOCK_EX)
+                    try:
+                        if meta_path.exists():
+                            try:
+                                payload = json.loads(
+                                    meta_path.read_text(encoding="utf-8")
+                                )
+                                if not self._validate_schema or bool(
+                                    payload.get("schema_valid", False)
+                                ):
+                                    num_rgs = max(1, int(payload["num_row_groups"]))
+                                    with self._lock:
+                                        self._num_rgs_cache[shard.uri] = num_rgs
+                                    return num_rgs
+                            except (OSError, ValueError, KeyError):
+                                pass
+                        pf = self._open_parquet(shard.uri)
+                        num_rgs = max(1, int(pf.num_row_groups))
+                        tmp = (
+                            self._local_cache_dir
+                            / f"{skey}.meta.tmp.{os.getpid()}.{threading.get_ident()}"
+                        )
+                        try:
+                            tmp.write_text(
+                                json.dumps(
+                                    {
+                                        "num_row_groups": num_rgs,
+                                        "schema_valid": bool(self._validate_schema),
+                                    }
+                                ),
+                                encoding="utf-8",
+                            )
+                            os.replace(tmp, meta_path)
+                        except OSError:
+                            tmp.unlink(missing_ok=True)
+                    finally:
+                        fcntl.flock(lock_fh.fileno(), fcntl.LOCK_UN)
+                with self._lock:
+                    self._num_rgs_cache[shard.uri] = num_rgs
+                return num_rgs
+
+            pf = self._open_parquet(shard.uri)
+            num_rgs = max(1, int(pf.num_row_groups))
+            with self._lock:
+                self._num_rgs_cache[shard.uri] = num_rgs
+            return num_rgs
+
+    def _open_mmap_arrow(self, arrow_path: Path) -> _RowGroupEntry:
+        try:
+            st = arrow_path.stat()
+            if (time.time() - st.st_mtime) > _CACHE_UTIME_MIN_INTERVAL_S:
+                os.utime(arrow_path, None)
+        except OSError:
+            pass
+        mmap_fh = pa.memory_map(str(arrow_path), "r")
+        reader = pa_ipc.open_file(mmap_fh)
+        arr = reader.read_all().column("text").combine_chunks()
+        return _extract_string_array_views(arr, owner=mmap_fh)
+
+    def read_row_group(self, shard: ParquetShardInfo, rg_idx: int) -> _RowGroupEntry:
+        cache_key = (shard.uri, rg_idx)
+        with self._lock:
+            cached = self._rg_cache.get(cache_key)
+            if cached is not None:
+                self._rg_cache.move_to_end(cache_key)
+                return cached
+
+        key_lock = self._get_key_lock(f"rg:{shard.uri}:{rg_idx}")
+        with key_lock:
+            with self._lock:
+                cached = self._rg_cache.get(cache_key)
+                if cached is not None:
+                    self._rg_cache.move_to_end(cache_key)
+                    return cached
+
+            entry: _RowGroupEntry
+            if self._use_disk_cache(shard):
+                assert self._local_cache_dir is not None
+                skey = _shard_cache_key(shard)
+                arrow_path = self._local_cache_dir / f"{skey}_rg{rg_idx:05d}.arrow"
+                try:
+                    entry = self._open_mmap_arrow(arrow_path)
+                except (FileNotFoundError, OSError, pa.ArrowInvalid):
+                    entry = self._fetch_and_cache_rg(shard, rg_idx, arrow_path)
+            else:
+                pf = self._open_parquet(shard.uri)
+                # use_threads=False avoids PyArrow spawning internal threads per worker.
+                table = pf.read_row_group(rg_idx, columns=["text"], use_threads=False)
+                arr = table.column("text").combine_chunks()
+                entry = _extract_string_array_views(arr)
+
+            with self._lock:
+                self._rg_cache[cache_key] = entry
+                self._rg_cache.move_to_end(cache_key)
+                while len(self._rg_cache) > self._max_ram_entries:
+                    # Drop the cache reference only; let Python GC close mmap_fh once
+                    # all concurrent readers release zero-copy views into the mapping.
+                    self._rg_cache.popitem(last=False)
+            return entry
+
+    def _fetch_and_cache_rg(
+        self, shard: ParquetShardInfo, rg_idx: int, arrow_path: Path
+    ) -> _RowGroupEntry:
+        assert self._local_cache_dir is not None
+        skey = _shard_cache_key(shard)
+        lock_path = self._local_cache_dir / f"{skey}_rg{rg_idx:05d}.lock"
+        entry: _RowGroupEntry
+        with lock_path.open("a+", encoding="utf-8") as lock_fh:
+            fcntl.flock(lock_fh.fileno(), fcntl.LOCK_EX)
+            try:
+                if arrow_path.exists():
+                    try:
+                        return self._open_mmap_arrow(arrow_path)
+                    except (OSError, pa.ArrowInvalid):
+                        arrow_path.unlink(missing_ok=True)
+                pf = self._open_parquet(shard.uri)
+                table = pf.read_row_group(rg_idx, columns=["text"], use_threads=False)
+                tmp_path = (
+                    self._local_cache_dir
+                    / f"{skey}_rg{rg_idx:05d}.tmp.{os.getpid()}.{threading.get_ident()}"
+                )
+                try:
+                    with (
+                        pa.OSFile(str(tmp_path), "wb") as sink,
+                        pa_ipc.new_file(sink, table.schema) as writer,
+                    ):
+                        writer.write_table(table)
+                    os.replace(tmp_path, arrow_path)
+                except Exception:
+                    tmp_path.unlink(missing_ok=True)
+                    raise
+                # Map before releasing flock and before eviction so concurrent unlinks
+                # keep the open inode valid.
+                entry = self._open_mmap_arrow(arrow_path)
+            finally:
+                fcntl.flock(lock_fh.fileno(), fcntl.LOCK_UN)
+        _maybe_evict_disk_cache(
+            self._local_cache_dir,
+            max_bytes=self._local_cache_max_bytes,
+            protect_path=arrow_path,
+        )
         return entry
+
+    def close(self) -> None:
+        with self._pf_handles_lock:
+            for pf_cache in self._all_pf_caches:
+                for _pf, open_file in pf_cache.values():
+                    if open_file is not None:
+                        open_file.__exit__(None, None, None)
+                pf_cache.clear()
+            self._all_pf_caches.clear()
+        with self._lock:
+            self._rg_cache.clear()
+
+
+class DeterministicParquetSampler:
+    """World-size-invariant, restart-invariant mixed-strata deterministic DNA MLM sampler."""
+
+    def __init__(
+        self,
+        shards: list[ParquetShardInfo] | tuple[ParquetShardInfo, ...],
+        *,
+        seed: int = 42,
+        seq_len: int = 8192,
+        steps_per_shard: int = 64,
+        mask_prob: float = 0.15,
+        rc_prob: float = 0.50,
+        validate_schema: bool = True,
+        local_cache_dir: Path | str | None = None,
+        local_cache_max_bytes: int = _DEFAULT_LOCAL_CACHE_MAX_BYTES,
+        _shared_store: _SharedRowGroupStore | None = None,
+    ) -> None:
+        if not shards:
+            raise ValueError("shards must be non-empty")
+        self.shards = list(shards)
+        self.seed = seed
+        self.seq_len = seq_len
+        self.steps_per_shard = max(1, steps_per_shard)
+        self.mask_prob = mask_prob
+        self.rc_prob = rc_prob
+        self.validate_schema = validate_schema
+
+        by_stratum: dict[str, list[ParquetShardInfo]] = {}
+        for s in self.shards:
+            by_stratum.setdefault(s.stratum, []).append(s)
+
+        self._strata: tuple[str, ...] = tuple(sorted(by_stratum.keys()))
+        self._stratum_shards: dict[str, tuple[ParquetShardInfo, ...]] = {}
+        self._stratum_shard_cdfs: dict[str, np.ndarray] = {}
+        self._stratum_salts: dict[str, int] = {}
+        stratum_totals: list[int] = []
+
+        for stratum in self._strata:
+            s_shards = tuple(sorted(by_stratum[stratum], key=lambda item: item.uri))
+            self._stratum_shards[stratum] = s_shards
+            s_weights = np.array(
+                [max(1, item.actual_tokens) for item in s_shards], dtype=np.float64
+            )
+            self._stratum_shard_cdfs[stratum] = np.cumsum(s_weights) / float(
+                np.sum(s_weights)
+            )
+            self._stratum_salts[stratum] = _stratum_salt_64(stratum)
+            stratum_totals.append(int(np.sum(s_weights)))
+
+        st_weights = np.array(stratum_totals, dtype=np.float64)
+        self._stratum_cdf = np.cumsum(st_weights) / float(np.sum(st_weights))
+        self._strata_by_priority: tuple[str, ...] = tuple(
+            s
+            for s, _w in sorted(
+                zip(self._strata, stratum_totals, strict=True),
+                key=lambda item: item[1],
+                reverse=True,
+            )
+        )
+
+        self._owns_store = _shared_store is None
+        self._store = (
+            _shared_store
+            if _shared_store is not None
+            else _SharedRowGroupStore(
+                validate_schema=validate_schema,
+                max_ram_entries=max(24, len(self._strata) * 2 + 4),
+                local_cache_dir=(
+                    Path(local_cache_dir) if local_cache_dir is not None else None
+                ),
+                local_cache_max_bytes=local_cache_max_bytes,
+            )
+        )
+        self.touched_shards: set[str] = set()
+        self.touched_strata: set[str] = set()
+
+    def close(self) -> None:
+        """Close cached open Parquet/StoragePath handles and memory maps."""
+        if self._owns_store:
+            self._store.close()
 
     def _slice_row_text(
         self,
-        entry: tuple[pa.Array, np.ndarray | None, memoryview | None, int],
+        entry: _RowGroupEntry,
         row_idx: int,
         *,
         start: int,
         length: int,
     ) -> str:
-        arr, offsets, values_mv, arr_offset = entry
+        arr, offsets, values_mv, arr_offset, _owner = entry
         if offsets is not None and values_mv is not None:
             b_start = int(offsets[row_idx + arr_offset])
             b_end = int(offsets[row_idx + arr_offset + 1])
@@ -605,45 +935,75 @@ class DeterministicParquetSampler:
 
     def _row_byte_len(
         self,
-        entry: tuple[pa.Array, np.ndarray | None, memoryview | None, int],
+        entry: _RowGroupEntry,
         row_idx: int,
     ) -> int:
-        arr, offsets, values_mv, arr_offset = entry
+        arr, offsets, values_mv, arr_offset, _owner = entry
         if offsets is not None and values_mv is not None:
             return int(offsets[row_idx + arr_offset + 1]) - int(
                 offsets[row_idx + arr_offset]
             )
         return len(str(arr[row_idx].as_py()))
 
-    def _shard_for_step(self, global_step: int) -> ParquetShardInfo:
-        block_id = global_step // self.steps_per_shard
-        h = splitmix64(self.seed ^ splitmix64(block_id + 0x243F6A8885A308D3))
+    def _stratum_for_sample(self, global_step: int, sample_idx: int) -> str:
+        if len(self._strata) == 1:
+            return self._strata[0]
+        s64 = sample_seed_64(self.seed, global_step, sample_idx)
+        h = splitmix64(s64 ^ 0xB7E151628AED2A6B)
         u = (h >> 11) * (1.0 / float(1 << 53))
-        idx = int(np.searchsorted(self.cdf, u, side="right"))
-        idx = min(idx, len(self.shards) - 1)
-        return self.shards[idx]
+        idx = int(np.searchsorted(self._stratum_cdf, u, side="right"))
+        idx = min(idx, len(self._strata) - 1)
+        return self._strata[idx]
 
-    def sample_sequence(
+    def _shard_for_stratum_block(self, stratum: str, block_id: int) -> ParquetShardInfo:
+        s_shards = self._stratum_shards[stratum]
+        if len(s_shards) == 1:
+            return s_shards[0]
+        salt = self._stratum_salts[stratum]
+        h = splitmix64(self.seed ^ salt ^ splitmix64(block_id + 0x243F6A8885A308D3))
+        u = (h >> 11) * (1.0 / float(1 << 53))
+        idx = int(np.searchsorted(self._stratum_shard_cdfs[stratum], u, side="right"))
+        idx = min(idx, len(s_shards) - 1)
+        return s_shards[idx]
+
+    def _rg_idx_for_stratum_block(
+        self, stratum: str, block_id: int, num_rgs: int
+    ) -> int:
+        if num_rgs <= 1:
+            return 0
+        salt = self._stratum_salts[stratum]
+        h = splitmix64(self.seed ^ salt ^ splitmix64(block_id + 0x13198A2E03707344))
+        return int(h % num_rgs)
+
+    def prewarm_stratum_block(self, stratum: str, block_id: int) -> None:
+        """Load the active row group for ``(stratum, block_id)`` into shared cache."""
+        shard = self._shard_for_stratum_block(stratum, block_id)
+        num_rgs = self._store.get_num_row_groups(shard)
+        rg_idx = self._rg_idx_for_stratum_block(stratum, block_id, num_rgs)
+        self._store.read_row_group(shard, rg_idx)
+
+    def _sample_sequence_with_meta(
         self, global_step: int, sample_idx: int
-    ) -> tuple[np.ndarray, np.ndarray]:
-        """Deterministically extract and tokenize one ``seq_len`` window for (step, sample_idx)."""
-        shard = self._shard_for_step(global_step)
+    ) -> tuple[np.ndarray, np.ndarray, str, str]:
+        stratum = self._stratum_for_sample(global_step, sample_idx)
+        block_id = global_step // self.steps_per_shard
+        shard = self._shard_for_stratum_block(stratum, block_id)
         self.touched_shards.add(shard.uri)
         self.touched_strata.add(shard.stratum)
 
-        pf = self._open_parquet(shard.uri)
-        num_rgs = max(1, pf.num_row_groups)
-
-        s64 = sample_seed_64(self.seed, global_step, sample_idx)
-        rg_idx = int(splitmix64(s64 ^ 0x13198A2E03707344) % num_rgs)
-        rg_entry = self._read_row_group_array(shard.uri, rg_idx)
+        num_rgs = self._store.get_num_row_groups(shard)
+        rg_idx = self._rg_idx_for_stratum_block(stratum, block_id, num_rgs)
+        rg_entry = self._store.read_row_group(shard, rg_idx)
         num_rows = len(rg_entry[0])
         if num_rows == 0:
             return (
                 np.full(self.seq_len, PAD_TOKEN_ID, dtype=np.int64),
                 np.zeros(self.seq_len, dtype=bool),
+                shard.uri,
+                shard.stratum,
             )
 
+        s64 = sample_seed_64(self.seed, global_step, sample_idx)
         row_idx = int(splitmix64(s64 ^ 0xA4093822299F31D0) % num_rows)
         first_len = self._row_byte_len(rg_entry, row_idx)
         if first_len >= self.seq_len:
@@ -653,7 +1013,7 @@ class DeterministicParquetSampler:
                 rg_entry, row_idx, start=offset, length=self.seq_len
             )
             encoded = encode_dna(window)
-            return encoded.input_ids, encoded.is_lowercase
+            return encoded.input_ids, encoded.is_lowercase, shard.uri, shard.stratum
 
         ids_parts: list[np.ndarray] = []
         lower_parts: list[np.ndarray] = []
@@ -674,22 +1034,40 @@ class DeterministicParquetSampler:
                 remaining -= 1
             cur += 1
 
-        return np.concatenate(ids_parts)[: self.seq_len], np.concatenate(lower_parts)[
-            : self.seq_len
-        ]
+        return (
+            np.concatenate(ids_parts)[: self.seq_len],
+            np.concatenate(lower_parts)[: self.seq_len],
+            shard.uri,
+            shard.stratum,
+        )
 
-    def sample_batch(
+    def sample_sequence(
+        self, global_step: int, sample_idx: int
+    ) -> tuple[np.ndarray, np.ndarray]:
+        """Deterministically extract and tokenize one ``seq_len`` window for (step, sample_idx)."""
+        ids, lower, _uri, _stratum = self._sample_sequence_with_meta(
+            global_step, sample_idx
+        )
+        return ids, lower
+
+    def sample_batch_with_meta(
         self,
         global_step: int,
         sample_indices: list[int] | range,
-    ) -> MlmMaskedBatch:
-        """Build a deterministic BERT MLM batch for the requested global sample indices."""
+    ) -> tuple[MlmMaskedBatch, tuple[str, ...], tuple[str, ...]]:
+        """Build a deterministic mixed-strata BERT MLM batch plus touched shard/stratum metadata."""
         raw_ids: list[np.ndarray] = []
         raw_lower: list[np.ndarray] = []
+        step_shards: set[str] = set()
+        step_strata: set[str] = set()
         for s_idx in sample_indices:
-            seq_ids, seq_lower = self.sample_sequence(global_step, int(s_idx))
+            seq_ids, seq_lower, s_uri, s_stratum = self._sample_sequence_with_meta(
+                global_step, int(s_idx)
+            )
             raw_ids.append(seq_ids)
             raw_lower.append(seq_lower)
+            step_shards.add(s_uri)
+            step_strata.add(s_stratum)
 
         batch_ids = np.stack(raw_ids, axis=0)
         batch_lower = np.stack(raw_lower, axis=0)
@@ -717,13 +1095,28 @@ class DeterministicParquetSampler:
             out_attn[i] = masked_one.attention_mask[0]
             out_rc[i] = bool(masked_one.is_rc[0])
 
-        return MlmMaskedBatch(
-            input_ids=out_ids,
-            labels=out_labels,
-            is_lowercase=out_lower,
-            attention_mask=out_attn,
-            is_rc=out_rc,
+        return (
+            MlmMaskedBatch(
+                input_ids=out_ids,
+                labels=out_labels,
+                is_lowercase=out_lower,
+                attention_mask=out_attn,
+                is_rc=out_rc,
+            ),
+            tuple(sorted(step_shards)),
+            tuple(sorted(step_strata)),
         )
+
+    def sample_batch(
+        self,
+        global_step: int,
+        sample_indices: list[int] | range,
+    ) -> MlmMaskedBatch:
+        """Build a deterministic BERT MLM batch for the requested global sample indices."""
+        batch, _shards, _strata = self.sample_batch_with_meta(
+            global_step, sample_indices
+        )
+        return batch
 
 
 def _pack_batch_for_ipc(batch: MlmMaskedBatch) -> tuple[Any, ...]:
@@ -784,6 +1177,8 @@ def _prefetch_subprocess_main(
     validate_schema: bool,
     num_workers: int,
     prefetch_steps: int,
+    local_cache_dir: str | None,
+    local_cache_max_bytes: int,
     out_queue: Any,
     stop_event: Any,
 ) -> None:
@@ -806,19 +1201,21 @@ def _prefetch_subprocess_main(
             validate_schema=validate_schema,
             num_workers=num_workers,
             prefetch_steps=prefetch_steps,
+            local_cache_dir=local_cache_dir,
+            local_cache_max_bytes=local_cache_max_bytes,
             use_subprocess=False,
         )
         for step in range(start_step, end_step):
             cur_step = step
             if stop_event.is_set():
                 break
-            batch, shard_uri, shard_stratum = inner._next_batch_with_meta(step)
+            batch, step_shards, step_strata = inner._next_batch_with_meta(step)
             msg: tuple[Any, ...] = (
                 "ok",
                 step,
                 _pack_batch_for_ipc(batch),
-                shard_uri,
-                shard_stratum,
+                step_shards,
+                step_strata,
             )
             while not stop_event.is_set():
                 try:
@@ -844,10 +1241,10 @@ def _prefetch_subprocess_main(
 class PrefetchingParquetLoader:
     """Bounded multi-threaded (optionally out-of-process) deterministic prefetch loader.
 
-    When ``use_subprocess=True``, S3/Parquet I/O and CPU tokenization run inside a
-    dedicated spawned child process so background threads never contend on the training
-    process's Python GIL. Batches remain bitwise-identical to ``DeterministicParquetSampler``,
-    and ``touched_shards`` / ``touched_strata`` are recorded strictly for consumed steps.
+    Shares a single in-process row-group store (and optional node-shared Arrow IPC
+    mmap disk cache) across worker threads, asynchronously pre-warms upcoming stratum
+    blocks so cross-region S3 fetches overlap with GPU compute, and keeps batches
+    bitwise-identical to ``DeterministicParquetSampler``.
     """
 
     def __init__(
@@ -859,12 +1256,14 @@ class PrefetchingParquetLoader:
         sample_indices: list[int] | range,
         seed: int = 42,
         seq_len: int = 8192,
-        steps_per_shard: int = 1,
+        steps_per_shard: int = 64,
         mask_prob: float = 0.15,
         rc_prob: float = 0.50,
         validate_schema: bool = True,
         num_workers: int = 4,
         prefetch_steps: int = 8,
+        local_cache_dir: Path | str | None = None,
+        local_cache_max_bytes: int = _DEFAULT_LOCAL_CACHE_MAX_BYTES,
         use_subprocess: bool = False,
     ) -> None:
         self._shards = tuple(shards)
@@ -879,19 +1278,26 @@ class PrefetchingParquetLoader:
         self._validate_schema = validate_schema
         self._num_workers = max(0, int(num_workers))
         self._prefetch_steps = max(0, int(prefetch_steps))
+        self._local_cache_dir = (
+            str(local_cache_dir) if local_cache_dir is not None else None
+        )
+        self._local_cache_max_bytes = int(local_cache_max_bytes)
         self._use_subprocess = bool(use_subprocess)
 
         self.touched_shards: set[str] = set()
         self.touched_strata: set[str] = set()
 
         self._tls = threading.local()
-        self._samplers_lock = threading.Lock()
-        self._samplers: list[DeterministicParquetSampler] = []
+        self._shared_store: _SharedRowGroupStore | None = None
+        self._template_sampler: DeterministicParquetSampler | None = None
         self._sync_sampler: DeterministicParquetSampler | None = None
         self._executor: ThreadPoolExecutor | None = None
-        self._queue: deque[tuple[int, Future[tuple[MlmMaskedBatch, str, str]]]] = (
-            deque()
-        )
+        self._prewarm_executor: ThreadPoolExecutor | None = None
+        self._prewarmed_blocks: set[int] = set()
+        self._prewarm_futures: deque[Future[None]] = deque()
+        self._queue: deque[
+            tuple[int, Future[tuple[MlmMaskedBatch, tuple[str, ...], tuple[str, ...]]]]
+        ] = deque()
         self._next_submit_step = start_step
         self._proc: Any = None
         self._ipc_queue: Any = None
@@ -919,6 +1325,8 @@ class PrefetchingParquetLoader:
                         self._validate_schema,
                         self._num_workers,
                         self._prefetch_steps,
+                        self._local_cache_dir,
+                        self._local_cache_max_bytes,
                         self._ipc_queue,
                         self._stop_event,
                     ),
@@ -926,16 +1334,33 @@ class PrefetchingParquetLoader:
                 )
                 self._proc.start()
             else:
+                num_strata = len({s.stratum for s in self._shards})
+                self._shared_store = _SharedRowGroupStore(
+                    validate_schema=self._validate_schema,
+                    max_ram_entries=max(24, num_strata * 2 + 4),
+                    local_cache_dir=(
+                        Path(self._local_cache_dir)
+                        if self._local_cache_dir is not None
+                        else None
+                    ),
+                    local_cache_max_bytes=self._local_cache_max_bytes,
+                )
+                self._template_sampler = self._make_sampler()
                 self._executor = ThreadPoolExecutor(
                     max_workers=self._num_workers,
                     thread_name_prefix="parquet-prefetch",
                 )
+                self._prewarm_executor = ThreadPoolExecutor(
+                    max_workers=min(4, max(1, self._num_workers)),
+                    thread_name_prefix="parquet-prewarm",
+                )
+                self._schedule_block_prewarm(start_step // self._steps_per_shard)
                 self._fill_queue()
         else:
             self._sync_sampler = self._make_sampler()
 
     def _make_sampler(self) -> DeterministicParquetSampler:
-        sampler = DeterministicParquetSampler(
+        return DeterministicParquetSampler(
             self._shards,
             seed=self._seed,
             seq_len=self._seq_len,
@@ -943,10 +1368,10 @@ class PrefetchingParquetLoader:
             mask_prob=self._mask_prob,
             rc_prob=self._rc_prob,
             validate_schema=self._validate_schema,
+            local_cache_dir=self._local_cache_dir,
+            local_cache_max_bytes=self._local_cache_max_bytes,
+            _shared_store=self._shared_store,
         )
-        with self._samplers_lock:
-            self._samplers.append(sampler)
-        return sampler
 
     def _thread_sampler(self) -> DeterministicParquetSampler:
         sampler: DeterministicParquetSampler | None = getattr(
@@ -957,11 +1382,36 @@ class PrefetchingParquetLoader:
             self._tls.sampler = sampler
         return sampler
 
-    def _load_step(self, step: int) -> tuple[MlmMaskedBatch, str, str]:
+    def _schedule_block_prewarm(self, block_id: int) -> None:
+        if (
+            self._prewarm_executor is None
+            or self._template_sampler is None
+            or self._closed
+            or block_id in self._prewarmed_blocks
+        ):
+            return
+        if block_id * self._steps_per_shard >= self._end_step:
+            return
+        self._prewarmed_blocks.add(block_id)
+        for stratum in self._template_sampler._strata_by_priority:
+            fut = self._prewarm_executor.submit(self._prewarm_one, stratum, block_id)
+            self._prewarm_futures.append(fut)
+        while len(self._prewarm_futures) > 64:
+            self._prewarm_futures.popleft()
+
+    def _prewarm_one(self, stratum: str, block_id: int) -> None:
+        if self._closed or self._template_sampler is None:
+            return
+        try:
+            self._template_sampler.prewarm_stratum_block(stratum, block_id)
+        except Exception:  # noqa: BLE001 - errors surface deterministically on demand in _load_step
+            return
+
+    def _load_step(
+        self, step: int
+    ) -> tuple[MlmMaskedBatch, tuple[str, ...], tuple[str, ...]]:
         sampler = self._thread_sampler()
-        shard = sampler._shard_for_step(step)
-        batch = sampler.sample_batch(step, self._sample_indices)
-        return batch, shard.uri, shard.stratum
+        return sampler.sample_batch_with_meta(step, self._sample_indices)
 
     def _fill_queue(self) -> None:
         if self._executor is None or self._closed:
@@ -972,6 +1422,9 @@ class PrefetchingParquetLoader:
         ):
             step = self._next_submit_step
             self._next_submit_step += 1
+            block_id = step // self._steps_per_shard
+            self._schedule_block_prewarm(block_id)
+            self._schedule_block_prewarm(block_id + 1)
             fut = self._executor.submit(self._load_step, step)
             self._queue.append((step, fut))
 
@@ -985,7 +1438,9 @@ class PrefetchingParquetLoader:
             f"Prefetch subprocess failed at step {err_step} ({exc_name}): {exc_msg}"
         )
 
-    def _next_batch_with_meta(self, step: int) -> tuple[MlmMaskedBatch, str, str]:
+    def _next_batch_with_meta(
+        self, step: int
+    ) -> tuple[MlmMaskedBatch, tuple[str, ...], tuple[str, ...]]:
         if self._closed:
             raise RuntimeError("PrefetchingParquetLoader is closed")
         if self._proc is not None:
@@ -1015,16 +1470,14 @@ class PrefetchingParquetLoader:
                 _status, err_step, exc_name, exc_msg = msg
                 self._terminal_error = (err_step, exc_name, exc_msg)
                 self._raise_worker_error(err_step, exc_name, exc_msg)
-            _status, queued_step, packed_batch, shard_uri, shard_stratum = msg
+            _status, queued_step, packed_batch, step_shards, step_strata = msg
             if queued_step != step:
                 raise ValueError(f"Expected step {queued_step}, got {step}")
-            return _unpack_batch_from_ipc(packed_batch), shard_uri, shard_stratum
+            return _unpack_batch_from_ipc(packed_batch), step_shards, step_strata
 
         if self._executor is None:
             assert self._sync_sampler is not None
-            shard = self._sync_sampler._shard_for_step(step)
-            batch = self._sync_sampler.sample_batch(step, self._sample_indices)
-            return batch, shard.uri, shard.stratum
+            return self._sync_sampler.sample_batch_with_meta(step, self._sample_indices)
 
         if not self._queue:
             raise IndexError(
@@ -1039,9 +1492,9 @@ class PrefetchingParquetLoader:
 
     def next_batch(self, step: int) -> MlmMaskedBatch:
         """Return the deterministic batch for ``step`` and top up the prefetch queue."""
-        batch, shard_uri, shard_stratum = self._next_batch_with_meta(step)
-        self.touched_shards.add(shard_uri)
-        self.touched_strata.add(shard_stratum)
+        batch, step_shards, step_strata = self._next_batch_with_meta(step)
+        self.touched_shards.update(step_shards)
+        self.touched_strata.update(step_strata)
         return batch
 
     def close(self, *, wait: bool = True) -> None:
@@ -1071,15 +1524,22 @@ class PrefetchingParquetLoader:
         while self._queue:
             _, fut = self._queue.popleft()
             fut.cancel()
-        had_executor = self._executor is not None
+        while self._prewarm_futures:
+            self._prewarm_futures.popleft().cancel()
+        had_executor = self._executor is not None or self._prewarm_executor is not None
         if self._executor is not None:
             self._executor.shutdown(wait=wait, cancel_futures=True)
             self._executor = None
+        if self._prewarm_executor is not None:
+            self._prewarm_executor.shutdown(wait=wait, cancel_futures=True)
+            self._prewarm_executor = None
         if wait or not had_executor:
-            with self._samplers_lock:
-                for sampler in self._samplers:
-                    sampler.close()
-                self._samplers.clear()
+            if self._shared_store is not None:
+                self._shared_store.close()
+                self._shared_store = None
+            if self._sync_sampler is not None:
+                self._sync_sampler.close()
+        self._template_sampler = None
         self._sync_sampler = None
 
     def __enter__(self) -> Self:

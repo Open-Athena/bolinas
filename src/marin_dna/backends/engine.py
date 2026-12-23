@@ -1,5 +1,8 @@
 """Tier 1 runtime wrapper applying BlockOps, DeviceMesh FSDP2/CP/EP, and activation ckpt."""
 
+import math
+from dataclasses import dataclass
+
 import torch
 import torch.distributed as dist
 import torch.nn.functional as F
@@ -386,12 +389,45 @@ def sync_ep_cp_expert_grads(
         torch._foreach_mul_(grads, inv_ep)
 
 
+@dataclass(frozen=True)
+class QbSyncStats:
+    """Global routing load-balance diagnostics returned by ``sync_qb_biases``."""
+
+    load_mean: torch.Tensor
+    load_worst: torch.Tensor
+    dead_experts: torch.Tensor
+    routing_entropy_norm: torch.Tensor
+    global_counts: torch.Tensor
+
+
+@torch.no_grad()
+def compute_routing_entropy_norm(counts: torch.Tensor) -> torch.Tensor:
+    """Compute mean normalized routing entropy ``H / ln(E)`` across layers."""
+    num_experts = int(counts.shape[-1])
+    if num_experts <= 1:
+        return torch.ones((), dtype=torch.float32, device=counts.device)
+    counts_f = counts.float()
+    totals = counts_f.sum(dim=-1, keepdim=True)
+    probs = torch.where(
+        totals > 0.0,
+        counts_f / totals.clamp(min=1.0),
+        torch.zeros_like(counts_f),
+    )
+    log_probs = torch.where(
+        probs > 0.0,
+        torch.log(probs.clamp(min=1e-30)),
+        torch.zeros_like(probs),
+    )
+    entropy = -(probs * log_probs).sum(dim=-1)
+    return (entropy / math.log(float(num_experts))).mean()
+
+
 @torch.no_grad()
 def sync_qb_biases(
     model: BiMamba2MoeForMaskedLM,
     moe_stats: tuple[MoeLayerStats, ...],
     parallel_mesh: ParallelMesh | None,
-) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
+) -> QbSyncStats:
     """Compute exact step-wide global QB thresholds across DP x CP and update router_bias."""
     num_layers = len(moe_stats)
     scores_all = torch.stack([s.s_minus_alpha for s in moe_stats], dim=0)  # [L, T, E]
@@ -419,7 +455,14 @@ def sync_qb_biases(
     mean_loads = counts.mean(dim=-1).clamp(min=1e-9)
     ratios = counts.max(dim=-1).values / mean_loads
     dead = (counts == 0).sum()
-    return ratios.mean(), ratios.max(), dead
+    routing_entropy_norm = compute_routing_entropy_norm(counts)
+    return QbSyncStats(
+        load_mean=ratios.mean(),
+        load_worst=ratios.max(),
+        dead_experts=dead,
+        routing_entropy_norm=routing_entropy_norm,
+        global_counts=counts,
+    )
 
 
 class BiMamba2MoeRuntime(nn.Module):
@@ -442,6 +485,8 @@ class BiMamba2MoeRuntime(nn.Module):
             self.block_ops, parallel_mesh=parallel_mesh
         )
         self.last_local_loss_sum: torch.Tensor | None = None
+        self.last_local_weight_sum: torch.Tensor | None = None
+        self.last_local_unweighted_loss_sum: torch.Tensor | None = None
         self.last_local_masked: torch.Tensor | None = None
 
     def forward(
@@ -450,7 +495,10 @@ class BiMamba2MoeRuntime(nn.Module):
         attention_mask: torch.Tensor | None = None,
         labels: torch.Tensor | None = None,
         *,
+        is_lowercase: torch.Tensor | None = None,
+        repeat_weight: float = 1.0,
         global_masked_override: torch.Tensor | None = None,
+        global_loss_weight_override: torch.Tensor | None = None,
     ) -> BiMamba2MoeOutput:
         # Execute through self.model(...) so FSDP2 root, block, and expert hooks all fire.
         out = self.model(
@@ -464,41 +512,73 @@ class BiMamba2MoeRuntime(nn.Module):
 
         loss: torch.Tensor | None = None
         self.last_local_loss_sum = None
+        self.last_local_weight_sum = None
+        self.last_local_unweighted_loss_sum = None
         self.last_local_masked = None
         if labels is not None:
-            local_loss_sum = F.cross_entropy(
-                out.logits.float().reshape(-1, self.model.config.vocab_size),
-                labels.reshape(-1),
-                ignore_index=-100,
-                reduction="sum",
-            )
-            local_masked = (labels != -100).sum(dtype=torch.float32)
+            logits_f = out.logits.float().reshape(-1, self.model.config.vocab_size)
+            flat_labels = labels.reshape(-1)
+            flat_masked = flat_labels != -100
+            local_masked = flat_masked.sum(dtype=torch.float32)
+
+            if is_lowercase is not None and repeat_weight != 1.0:
+                ce_per_tok = F.cross_entropy(
+                    logits_f,
+                    flat_labels,
+                    ignore_index=-100,
+                    reduction="none",
+                )
+                flat_lower = is_lowercase.reshape(-1).bool()
+                tok_weights = torch.where(
+                    flat_lower,
+                    ce_per_tok.new_full((), float(repeat_weight)),
+                    ce_per_tok.new_ones(()),
+                ) * flat_masked.to(ce_per_tok.dtype)
+                local_loss_sum = (ce_per_tok * tok_weights).sum(dtype=torch.float32)
+                local_unweighted_loss_sum = ce_per_tok.detach().sum(dtype=torch.float32)
+                local_weight_sum = tok_weights.sum(dtype=torch.float32)
+            else:
+                local_loss_sum = F.cross_entropy(
+                    logits_f,
+                    flat_labels,
+                    ignore_index=-100,
+                    reduction="sum",
+                )
+                local_unweighted_loss_sum = local_loss_sum.detach()
+                local_weight_sum = local_masked
+
             self.last_local_loss_sum = local_loss_sum.detach()
+            self.last_local_weight_sum = local_weight_sum.detach()
+            self.last_local_unweighted_loss_sum = local_unweighted_loss_sum
             self.last_local_masked = local_masked.detach()
+
+            denom_override = (
+                global_loss_weight_override
+                if global_loss_weight_override is not None
+                else global_masked_override
+            )
             if (
                 self.parallel_mesh is not None
                 and self.parallel_mesh.config.world_size > 1
             ):
-                # Global token-weighted denominator across DP x CP so FSDP2 dp_cp AVG yields
-                # exact global masked cross-entropy gradients.
-                if global_masked_override is not None:
-                    global_masked = global_masked_override
+                # Global weight denominator across DP x CP so FSDP2 dp_cp AVG yields
+                # exact global weighted MLM cross-entropy gradients.
+                if denom_override is not None:
+                    global_denom = denom_override
                 else:
-                    global_masked = local_masked.clone()
+                    global_denom = local_weight_sum.clone()
                     dist.all_reduce(
-                        global_masked,
+                        global_denom,
                         op=dist.ReduceOp.SUM,
                         group=self.parallel_mesh.dp_cp_group,
                     )
                 dp_cp_size = float(self.parallel_mesh.config.world_size)
-                loss = local_loss_sum * (dp_cp_size / global_masked.clamp(min=1.0))
+                loss = local_loss_sum * (dp_cp_size / global_denom.clamp(min=1e-9))
             else:
                 denom = (
-                    global_masked_override
-                    if global_masked_override is not None
-                    else local_masked
+                    denom_override if denom_override is not None else local_weight_sum
                 )
-                loss = local_loss_sum / denom.clamp(min=1.0)
+                loss = local_loss_sum / denom.clamp(min=1e-9)
 
         return BiMamba2MoeOutput(
             loss=loss,

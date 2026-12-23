@@ -2,7 +2,11 @@
 
 from transformers import PretrainedConfig
 
-from marin_dna.models.bimamba_moe.spec import BiMamba2MoeSpec
+from marin_dna.models.bimamba_moe.spec import (
+    DEFAULT_CONV_INITIALIZER_RANGE,
+    BiMamba2MoeSpec,
+    default_initializer_range,
+)
 from marin_dna.models.bimamba_moe.tokenization import (
     BOS_TOKEN_ID,
     EOS_TOKEN_ID,
@@ -36,7 +40,8 @@ class BiMamba2MoeConfig(PretrainedConfig):
         rms_norm_eps: float = 1e-5,
         conv_bias: bool = True,
         norm_before_gate: bool = False,
-        initializer_range: float = 0.02,
+        initializer_range: float | None = None,
+        conv_initializer_range: float = DEFAULT_CONV_INITIALIZER_RANGE,
         routing_renorm_sum: float = 2.5,
         pad_token_id: int = PAD_TOKEN_ID,
         mask_token_id: int = MASK_TOKEN_ID,
@@ -62,7 +67,12 @@ class BiMamba2MoeConfig(PretrainedConfig):
         self.rms_norm_eps = rms_norm_eps
         self.conv_bias = conv_bias
         self.norm_before_gate = norm_before_gate
-        self.initializer_range = initializer_range
+        self.initializer_range = (
+            default_initializer_range(hidden_size)
+            if initializer_range is None
+            else float(initializer_range)
+        )
+        self.conv_initializer_range = float(conv_initializer_range)
         self.routing_renorm_sum = routing_renorm_sum
         self.mask_token_id = mask_token_id
 
@@ -99,6 +109,7 @@ class BiMamba2MoeConfig(PretrainedConfig):
             norm_before_gate=self.norm_before_gate,
             tie_word_embeddings=bool(getattr(self, "tie_word_embeddings", False)),
             initializer_range=self.initializer_range,
+            conv_initializer_range=self.conv_initializer_range,
             routing_renorm_sum=self.routing_renorm_sum,
         )
 
@@ -124,6 +135,7 @@ class BiMamba2MoeConfig(PretrainedConfig):
             conv_bias=spec.conv_bias,
             norm_before_gate=spec.norm_before_gate,
             initializer_range=spec.initializer_range,
+            conv_initializer_range=spec.conv_initializer_range,
             routing_renorm_sum=spec.routing_renorm_sum,
             tie_word_embeddings=spec.tie_word_embeddings,
         )

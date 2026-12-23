@@ -987,11 +987,16 @@ def test_wandb_metadata_stays_in_config_only_and_metrics_are_prefixed(
         MergeCurve,
         MergeWindowConfig,
     )
+    from marin_dna.training.optimizer_config import (
+        HyperballOptimizerConfig,
+        OptimizerKind,
+    )
     from marin_dna.training.telemetry import (
         MetricsTracker,
         build_run_metadata,
         compute_step_metrics,
     )
+    from marin_dna.training.validation_config import ValidationConfig
 
     spec = BiMamba2MoeSpec()
     flops = compute_flops(spec)
@@ -1013,13 +1018,32 @@ def test_wandb_metadata_stays_in_config_only_and_metrics_are_prefixed(
             reproject_hyperball=True,
         ),
     )
+    opt_cfg = HyperballOptimizerConfig(
+        kind=OptimizerKind.MUONH,
+        learning_rate=2.5e-3,
+        adam_lr=6e-4,
+        beta1=0.9,
+        beta2=0.98,
+        epsilon=1e-9,
+        momentum=0.93,
+        nesterov=False,
+        ns_steps=6,
+        muon_epsilon=1e-7,
+        max_grad_norm=1.5,
+    )
+    val_cfg = ValidationConfig(
+        data_prefix="s3://bucket/val",
+        eval_seed=777,
+        eval_every=50,
+        max_windows_per_stratum=200,
+    )
     metadata = build_run_metadata(
         model_spec=spec,
         flop_breakdown=flops,
         dp=2,
         cp=1,
         ep=2,
-        optimizer_name="adamh",
+        optimizer=opt_cfg,
         seq_len=64,
         global_batch_tokens=256,
         total_steps=200,
@@ -1029,11 +1053,35 @@ def test_wandb_metadata_stays_in_config_only_and_metrics_are_prefixed(
         git_sha="deadbeef",
         gpu_type="NVIDIA H100 80GB HBM3",
         world_size=2,
+        repeat_weight=0.1,
+        validation=val_cfg,
     )
-    assert set(metadata.keys()) == {"model", "parallel", "train", "checkpoint", "run"}
+    assert set(metadata.keys()) == {
+        "model",
+        "parallel",
+        "train",
+        "validation",
+        "checkpoint",
+        "run",
+    }
     assert metadata["model"]["active_params"] > 0
+    assert metadata["model"]["initializer_range"] == pytest.approx(0.5 / 32.0)
+    assert metadata["model"]["conv_initializer_range"] == pytest.approx(0.02)
     assert metadata["parallel"] == {"dp": 2, "cp": 1, "ep": 2, "world_size": 2}
-    assert metadata["train"]["optimizer"] == "adamh"
+    assert metadata["train"]["optimizer"] == {
+        "kind": "muonh",
+        "learning_rate": 2.5e-3,
+        "adam_lr": 6e-4,
+        "beta1": 0.9,
+        "beta2": 0.98,
+        "epsilon": 1e-9,
+        "momentum": 0.93,
+        "nesterov": False,
+        "ns_steps": 6,
+        "muon_epsilon": 1e-7,
+        "max_grad_norm": 1.5,
+    }
+    assert metadata["train"]["repeat_weight"] == pytest.approx(0.1)
     assert metadata["train"]["total_steps"] == 200
     assert metadata["train"]["lr_schedule"] == {
         "kind": "wsm",
@@ -1052,6 +1100,9 @@ def test_wandb_metadata_stays_in_config_only_and_metrics_are_prefixed(
             "reproject_hyperball": True,
         }
     ]
+    assert metadata["validation"]["enabled"] is True
+    assert metadata["validation"]["eval_seed"] == 777
+    assert metadata["validation"]["max_windows_per_stratum"] == 200
     assert metadata["checkpoint"] == {
         "enabled": True,
         "temporary_root": "s3://bucket/run/tmp",
@@ -3150,3 +3201,1327 @@ def test_fsdp2_ep_wsm_multi_accumulator_resume_and_cross_topology_merged_load(
         assert torch.equal(v, unsharded.state_dict()[k]), (
             f"cross-topology load mismatch on {k}"
         )
+
+
+def test_router_weights_excluded_from_hyperball_optimizer_and_wsm_reprojection() -> (
+    None
+):
+    torch = pytest.importorskip("torch")
+    pytest.importorskip("transformers")
+
+    from marin_dna.models.bimamba_moe.configuration_bimamba_moe import BiMamba2MoeConfig
+    from marin_dna.models.bimamba_moe.modeling_bimamba_moe import BiMamba2MoeForMaskedLM
+    from marin_dna.training.merging import _reproject_hyperball_buffers_inplace
+    from marin_dna.training.optimizers import (
+        HyperballOptimizerConfig,
+        MarinHyperballOptimizer,
+        OptimizerKind,
+        classify_parameter_role,
+        is_hyperball_constrained,
+    )
+
+    spec = _tiny_test_spec()
+    for kind in (OptimizerKind.ADAMH, OptimizerKind.MUONH):
+        torch.manual_seed(21)
+        model = BiMamba2MoeForMaskedLM(BiMamba2MoeConfig.from_spec(spec))
+        router_name = "model.layers.0.moe.router.weight"
+        router_param = dict(model.named_parameters())[router_name]
+        assert not is_hyperball_constrained(router_name, router_param)
+        assert classify_parameter_role(router_name, router_param, kind) == "adam"
+
+        init_router_norm = float(router_param.detach().norm())
+        init_in_proj_norm = float(
+            model.model.layers[0].mamba_fwd.in_proj.weight.detach().norm()
+        )
+        opt = MarinHyperballOptimizer(
+            model.named_parameters(),
+            HyperballOptimizerConfig(kind=kind, learning_rate=2e-2, adam_lr=5e-2),
+        )
+        for _ in range(3):
+            opt.zero_grad()
+            ids = torch.randint(5, 10, (2, 32))
+            lbl = torch.randint(5, 10, (2, 32))
+            out = model(ids, labels=lbl)
+            assert out.loss is not None
+            out.loss.backward()
+            opt.step()
+
+        # Router weight norm changes freely under plain Adam while constrained weights stay on sphere.
+        assert abs(float(router_param.detach().norm()) - init_router_norm) > 1e-3
+        assert float(
+            model.model.layers[0].mamba_fwd.in_proj.weight.detach().norm()
+        ) == pytest.approx(init_in_proj_norm, rel=1e-5)
+        assert float(opt.compute_hyperball_max_drift()) < 1e-4
+
+        # WSM Hyperball reprojection must leave router weights untouched while reprojecting constrained matrices.
+        buffers = {
+            k: v.detach().float().clone() * 0.5 for k, v in model.state_dict().items()
+        }
+        router_before = buffers[router_name].clone()
+        _reproject_hyperball_buffers_inplace(buffers, model)
+        torch.testing.assert_close(
+            buffers[router_name], router_before, atol=0.0, rtol=0.0
+        )
+        assert float(
+            buffers["model.layers.0.mamba_fwd.in_proj.weight"].norm()
+        ) == pytest.approx(init_in_proj_norm, rel=1e-5)
+
+
+def test_softmask_repeat_weighting_loss_and_gradients_match_oracle() -> None:
+    torch = pytest.importorskip("torch")
+    pytest.importorskip("transformers")
+    import torch.nn.functional as F
+
+    from marin_dna.backends.engine import BiMamba2MoeRuntime
+    from marin_dna.models.bimamba_moe.configuration_bimamba_moe import BiMamba2MoeConfig
+    from marin_dna.models.bimamba_moe.modeling_bimamba_moe import BiMamba2MoeForMaskedLM
+
+    spec = _tiny_test_spec()
+    torch.manual_seed(33)
+    model_a = BiMamba2MoeForMaskedLM(BiMamba2MoeConfig.from_spec(spec))
+    model_b = BiMamba2MoeForMaskedLM(BiMamba2MoeConfig.from_spec(spec))
+    model_b.load_state_dict(model_a.state_dict())
+
+    ids = torch.randint(5, 10, (2, 32))
+    labels = torch.full((2, 32), -100, dtype=torch.long)
+    labels[:, ::4] = torch.randint(5, 10, (2, 8))
+    is_lower = torch.zeros((2, 32), dtype=torch.bool)
+    is_lower[:, :16] = True  # half masked tokens are lowercase repeats
+
+    # 10:1 weighted loss & gradient parity against independent manual FP64 oracle.
+    rt = BiMamba2MoeRuntime(model_a)
+    out_w = rt(ids, labels=labels, is_lowercase=is_lower, repeat_weight=0.1)
+    assert out_w.loss is not None
+    out_w.loss.backward()
+
+    out_ref = model_b(ids, labels=None)
+    ce = F.cross_entropy(
+        out_ref.logits.float().reshape(-1, spec.vocab_size),
+        labels.reshape(-1),
+        ignore_index=-100,
+        reduction="none",
+    ).reshape_as(labels)
+    masked = labels != -100
+    weights = torch.where(is_lower, 0.1, 1.0) * masked.float()
+    oracle_weighted = (ce * weights).sum() / weights.sum()
+    oracle_unweighted = ce.sum() / masked.float().sum()
+    oracle_weighted.backward()
+
+    assert out_w.loss.item() == pytest.approx(oracle_weighted.item(), abs=1e-6)
+    assert rt.last_local_unweighted_loss_sum is not None
+    assert rt.last_local_masked is not None
+    assert (rt.last_local_unweighted_loss_sum / rt.last_local_masked).item() == (
+        pytest.approx(oracle_unweighted.item(), abs=1e-6)
+    )
+    assert abs(out_w.loss.item() - oracle_unweighted.item()) > 1e-4
+
+    for (na, param_a), (_nb, param_b) in zip(
+        model_a.named_parameters(), model_b.named_parameters(), strict=True
+    ):
+        assert param_a.grad is not None and param_b.grad is not None, na
+        torch.testing.assert_close(param_a.grad, param_b.grad, atol=1e-5, rtol=1e-5)
+
+    # repeat_weight=1.0 recovers exact unweighted loss.
+    model_a.zero_grad(set_to_none=True)
+    out_u = rt(ids, labels=labels, is_lowercase=is_lower, repeat_weight=1.0)
+    assert out_u.loss is not None
+    assert out_u.loss.item() == pytest.approx(oracle_unweighted.item(), abs=1e-6)
+
+
+def test_stability_tripwire_metrics_match_independent_oracles(tmp_path: Path) -> None:
+    torch = pytest.importorskip("torch")
+    pytest.importorskip("transformers")
+    import math
+
+    import torch.nn.functional as F
+
+    from marin_dna.models.bimamba_moe.configuration_bimamba_moe import BiMamba2MoeConfig
+    from marin_dna.models.bimamba_moe.modeling_bimamba_moe import BiMamba2MoeForMaskedLM
+    from marin_dna.training.data import (
+        DeterministicParquetSampler,
+        load_shard_manifest,
+    )
+    from marin_dna.training.optimizers import (
+        HyperballOptimizerConfig,
+        MarinHyperballOptimizer,
+        OptimizerKind,
+        clip_grad_norm_distributed,
+        is_hyperball_constrained,
+    )
+    from marin_dna.training.trainer import TrainRunConfig, run_training
+
+    ds = _write_synthetic_parquet_dataset(tmp_path / "ds")
+    spec = _tiny_test_spec()
+    opt_cfg = HyperballOptimizerConfig(
+        kind=OptimizerKind.MUONH, learning_rate=1e-2, adam_lr=5e-3, max_grad_norm=1.0
+    )
+    metrics_path = tmp_path / "metrics.jsonl"
+    res = run_training(
+        TrainRunConfig(
+            model_spec=spec,
+            data_prefix=str(ds),
+            metrics_path=metrics_path,
+            optimizer=opt_cfg,
+            seq_len=32,
+            global_batch_size=2,
+            total_steps=1,
+            repeat_weight=0.1,
+            bf16=False,
+            deterministic_debug=True,
+            validate_dataset_schema=False,
+        )
+    )
+    assert res["final_step"] == 1
+    row = json.loads(metrics_path.read_text(encoding="utf-8").splitlines()[0])
+
+    # Build an independent reference run on the exact same initial weights and step-0 batch.
+    shards, _ = load_shard_manifest(str(ds), require_phase1_strata=False)
+    sampler = DeterministicParquetSampler(
+        shards, seed=42, seq_len=32, steps_per_shard=64, validate_schema=False
+    )
+    try:
+        batch = sampler.sample_batch(0, range(2))
+    finally:
+        sampler.close()
+
+    torch.manual_seed(42)
+    device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
+    model = BiMamba2MoeForMaskedLM(BiMamba2MoeConfig.from_spec(spec)).to(
+        device=device, dtype=torch.float32
+    )
+    opt = MarinHyperballOptimizer(model.named_parameters(), opt_cfg)
+
+    # Snapshot W_0 norms independently for all constrained matrices and expert slices.
+    ref_norms: list[torch.Tensor] = []
+    for name, p in model.named_parameters():
+        if not is_hyperball_constrained(name, p):
+            continue
+        if p.ndim == 2:
+            ref_norms.append(p.detach().float().norm().unsqueeze(0))
+        else:
+            ref_norms.append(p.detach().float().square().sum(dim=(1, 2)).sqrt())
+    w0_norms = torch.cat(ref_norms, dim=0)
+
+    # Capture pre-final-norm residual activations directly via a forward pre-hook.
+    captured_residual: list[torch.Tensor] = []
+
+    def _capture_pre_norm(_mod: object, inputs: tuple[torch.Tensor, ...]) -> None:
+        captured_residual.append(inputs[0].detach().float())
+
+    hook_handle = model.model.norm.register_forward_pre_hook(_capture_pre_norm)
+    ids = torch.as_tensor(batch.input_ids, dtype=torch.long, device=device)
+    labels = torch.as_tensor(batch.labels, dtype=torch.long, device=device)
+    attn = torch.as_tensor(batch.attention_mask, dtype=torch.bool, device=device)
+    is_lower = torch.as_tensor(batch.is_lowercase, dtype=torch.bool, device=device)
+
+    out = model(ids, attention_mask=attn, labels=None, return_dict=True)
+    hook_handle.remove()
+    assert out.moe_stats is not None
+
+    logits_f = out.logits.detach().float()
+    oracle_lse_sq = float(
+        (torch.logsumexp(logits_f, dim=-1).square() * attn.float()).sum().item()
+        / attn.float().sum().item()
+    )
+    oracle_logits_max_abs = float(
+        (logits_f.abs().amax(dim=-1) * attn.float()).max().item()
+    )
+    h_pre = captured_residual[0]
+    oracle_residual_rms = math.sqrt(
+        float(
+            (h_pre.square().sum(dim=-1) * attn.float()).sum().item()
+            / (attn.float().sum().item() * h_pre.shape[-1])
+        )
+    )
+
+    ce = F.cross_entropy(
+        out.logits.float().reshape(-1, spec.vocab_size),
+        labels.reshape(-1),
+        ignore_index=-100,
+        reduction="none",
+    ).reshape_as(labels)
+    masked = labels != -100
+    tok_w = torch.where(is_lower, 0.1, 1.0) * masked.float()
+    loss_weighted = (ce * tok_w).sum() / tok_w.sum()
+    oracle_loss_weighted = float(loss_weighted.item())
+    oracle_loss_unweighted = float((ce.sum() / masked.float().sum()).item())
+
+    opt.zero_grad(set_to_none=True)
+    loss_weighted.backward()
+
+    # Pre-clip unconstrained gradient L2 norm (includes router.weight, embed, conv1d, norms, SSM scalars).
+    uncon_sq = sum(
+        float(p.grad.detach().float().square().sum().item())
+        for name, p in model.named_parameters()
+        if p.grad is not None and not is_hyperball_constrained(name, p)
+    )
+    oracle_grad_norm_uncon = math.sqrt(uncon_sq)
+
+    # Worst-layer ratio of min to mean active expert gradient norm.
+    layer_ratios: list[float] = []
+    for layer_idx, layer_mod in enumerate(model.model.layers):
+        counts_l = out.moe_stats[layer_idx].expert_counts.float()
+        exp = layer_mod.moe.experts
+        g_norms = (
+            exp.gate_proj.grad.detach().float().square().sum(dim=(1, 2))
+            + exp.up_proj.grad.detach().float().square().sum(dim=(1, 2))
+            + exp.down_proj.grad.detach().float().square().sum(dim=(1, 2))
+        ).sqrt()
+        active_vals = g_norms[counts_l > 0]
+        if active_vals.numel() > 0 and float(active_vals.mean()) > 0.0:
+            layer_ratios.append(float(active_vals.min() / active_vals.mean()))
+        else:
+            layer_ratios.append(0.0)
+    oracle_min_expert_grad_ratio = min(layer_ratios)
+
+    # Mean normalized routing entropy H / ln(E).
+    entropies: list[float] = []
+    for stats in out.moe_stats:
+        c = stats.expert_counts.float()
+        p = c / c.sum().clamp(min=1.0)
+        nz = p[p > 0]
+        entropies.append(
+            float((-(nz * torch.log(nz)).sum() / math.log(spec.num_experts)).item())
+        )
+    oracle_routing_entropy_norm = sum(entropies) / len(entropies)
+
+    clip_grad_norm_distributed(model.named_parameters(), opt_cfg.max_grad_norm)
+    opt.step()
+
+    # Post-step parameter RMS, Mamba-2 health, and Hyperball max drift.
+    oracle_final_norm_rms = math.sqrt(
+        float(model.model.norm.weight.detach().float().square().mean().item())
+    )
+    oracle_embed_rms = math.sqrt(
+        float(model.model.embed_tokens.weight.detach().float().square().mean().item())
+    )
+    router_tensors = [
+        layer.moe.router.weight.detach().float().reshape(-1)
+        for layer in model.model.layers
+    ]
+    oracle_router_rms = math.sqrt(
+        float(torch.cat(router_tensors).square().mean().item())
+    )
+    a_logs = [
+        t.detach().float()
+        for layer in model.model.layers
+        for t in (layer.mamba_fwd.A_log, layer.mamba_rev.A_log)
+    ]
+    oracle_decay_max = max(float(torch.exp(a).max().item()) for a in a_logs)
+    dt_biases = [
+        t.detach().float().reshape(-1)
+        for layer in model.model.layers
+        for t in (layer.mamba_fwd.dt_bias, layer.mamba_rev.dt_bias)
+    ]
+    oracle_dt_bias_rms = math.sqrt(float(torch.cat(dt_biases).square().mean().item()))
+
+    post_norms: list[torch.Tensor] = []
+    for name, p in model.named_parameters():
+        if not is_hyperball_constrained(name, p):
+            continue
+        if p.ndim == 2:
+            post_norms.append(p.detach().float().norm().unsqueeze(0))
+        else:
+            post_norms.append(p.detach().float().square().sum(dim=(1, 2)).sqrt())
+    wt_norms = torch.cat(post_norms, dim=0)
+    oracle_hyperball_drift = float(((wt_norms / w0_norms) - 1.0).abs().max().item())
+
+    assert row["train/loss"] == pytest.approx(oracle_loss_weighted, abs=1e-5, rel=1e-5)
+    assert row["train/loss_unweighted"] == pytest.approx(
+        oracle_loss_unweighted, abs=1e-5, rel=1e-5
+    )
+    assert row["logits/logsumexp_sq"] == pytest.approx(
+        oracle_lse_sq, abs=1e-5, rel=1e-5
+    )
+    assert row["logits/max_abs"] == pytest.approx(
+        oracle_logits_max_abs, abs=1e-5, rel=1e-5
+    )
+    assert row["norms/final_norm_rms"] == pytest.approx(
+        oracle_final_norm_rms, abs=1e-5, rel=1e-5
+    )
+    assert row["norms/embed_rms"] == pytest.approx(oracle_embed_rms, abs=1e-5, rel=1e-5)
+    assert row["norms/router_rms"] == pytest.approx(
+        oracle_router_rms, abs=1e-5, rel=1e-5
+    )
+    assert row["optim/grad_norm_unconstrained"] == pytest.approx(
+        oracle_grad_norm_uncon, abs=1e-5, rel=1e-5
+    )
+    assert row["optim/hyperball_max_drift"] == pytest.approx(
+        oracle_hyperball_drift, abs=1e-5
+    )
+    assert row["moe/routing_entropy_norm"] == pytest.approx(
+        oracle_routing_entropy_norm, abs=1e-5, rel=1e-5
+    )
+    assert row["moe/min_layer_expert_grad_ratio"] == pytest.approx(
+        oracle_min_expert_grad_ratio, abs=1e-5, rel=1e-5
+    )
+    assert row["activations/residual_rms"] == pytest.approx(
+        oracle_residual_rms, abs=1e-5, rel=1e-5
+    )
+    assert row["mamba/decay_rate_max"] == pytest.approx(
+        oracle_decay_max, abs=1e-5, rel=1e-5
+    )
+    assert row["mamba/dt_bias_rms"] == pytest.approx(
+        oracle_dt_bias_rms, abs=1e-5, rel=1e-5
+    )
+
+    # Verify Hyperball drift tripwire fires accurately on a +2% constrained norm perturbation.
+    with torch.no_grad():
+        model.model.layers[0].mamba_fwd.in_proj.weight.mul_(1.02)
+    assert float(opt.compute_hyperball_max_drift()) == pytest.approx(0.02, abs=1e-5)
+
+
+def test_softmask_repeat_weighting_grad_accum_parity(tmp_path: Path) -> None:
+    torch = pytest.importorskip("torch")
+    pytest.importorskip("transformers")
+
+    from marin_dna.training.checkpoint_config import CheckpointConfig
+    from marin_dna.training.checkpointing import read_latest_checkpoint
+    from marin_dna.training.optimizers import HyperballOptimizerConfig, OptimizerKind
+    from marin_dna.training.trainer import TrainRunConfig, run_training
+
+    ds = _write_synthetic_parquet_dataset(tmp_path / "ds")
+    spec = _tiny_test_spec()
+    m_ga1 = tmp_path / "ga1.jsonl"
+    m_ga2 = tmp_path / "ga2.jsonl"
+    ckpt1 = tmp_path / "ckpt1"
+    ckpt2 = tmp_path / "ckpt2"
+
+    for ga, m_path, ckpt_dir in ((1, m_ga1, ckpt1), (2, m_ga2, ckpt2)):
+        run_training(
+            TrainRunConfig(
+                model_spec=spec,
+                data_prefix=str(ds),
+                metrics_path=m_path,
+                checkpoint=CheckpointConfig(permanent_root=str(ckpt_dir)),
+                optimizer=HyperballOptimizerConfig(
+                    kind=OptimizerKind.ADAMH, learning_rate=1e-2, adam_lr=5e-3
+                ),
+                seq_len=32,
+                global_batch_size=4,
+                grad_accum_steps=ga,
+                total_steps=3,
+                repeat_weight=0.1,
+                bf16=False,
+                deterministic_debug=True,
+                validate_dataset_schema=False,
+                prefetch_workers=0,
+                prefetch_steps=0,
+            )
+        )
+
+    rows1 = [json.loads(ln) for ln in m_ga1.read_text(encoding="utf-8").splitlines()]
+    rows2 = [json.loads(ln) for ln in m_ga2.read_text(encoding="utf-8").splitlines()]
+    # Confirm lowercase repeats are present so weighted and unweighted genuinely differ.
+    assert any(abs(r["train/loss"] - r["train/loss_unweighted"]) > 1e-4 for r in rows1)
+    for r1, r2 in zip(rows1, rows2, strict=True):
+        assert r1["train/loss"] == pytest.approx(r2["train/loss"], abs=1e-5)
+        assert r1["train/loss_unweighted"] == pytest.approx(
+            r2["train/loss_unweighted"], abs=1e-5
+        )
+        assert r1["optim/grad_norm"] == pytest.approx(r2["optim/grad_norm"], abs=1e-4)
+        assert r1["optim/grad_norm_unconstrained"] == pytest.approx(
+            r2["optim/grad_norm_unconstrained"], abs=1e-4
+        )
+
+    import torch.distributed.checkpoint as dcp
+
+    from marin_dna.models.bimamba_moe.configuration_bimamba_moe import BiMamba2MoeConfig
+    from marin_dna.models.bimamba_moe.modeling_bimamba_moe import BiMamba2MoeForMaskedLM
+
+    c1 = read_latest_checkpoint(str(ckpt1))
+    c2 = read_latest_checkpoint(str(ckpt2))
+    assert c1 is not None and c2 is not None
+    m1 = BiMamba2MoeForMaskedLM(BiMamba2MoeConfig.from_spec(spec))
+    m2 = BiMamba2MoeForMaskedLM(BiMamba2MoeConfig.from_spec(spec))
+    sd1, sd2 = m1.state_dict(), m2.state_dict()
+    dcp.load(
+        {"app": {"model": sd1}}, storage_reader=dcp.FileSystemReader(c1.checkpoint_uri)
+    )
+    dcp.load(
+        {"app": {"model": sd2}}, storage_reader=dcp.FileSystemReader(c2.checkpoint_uri)
+    )
+    for k in sd1:
+        torch.testing.assert_close(sd1[k], sd2[k], atol=1e-5, rtol=1e-5)
+
+
+def _write_synthetic_decontam_val_dataset(root: Path) -> Path:
+    from marin_dna.training.data import PHASE1_STRATA_IDS
+
+    strata_sorted = sorted(PHASE1_STRATA_IDS)
+    output_shards = []
+    wid = 0
+    for s_idx, stratum in enumerate(strata_sorted):
+        s_dir = root / "data" / f"stratum={stratum}"
+        s_dir.mkdir(parents=True, exist_ok=True)
+        part = s_dir / "part-00000.parquet"
+        wids, s_col, texts, bps, tiers = [], [], [], [], []
+        for j in range(6):
+            # Variable lengths (65..220 bp) to exercise chunk-aligned padding buckets.
+            bp_len = 65 + ((s_idx * 17 + j * 29) % 155)
+            if stratum == "eukaryotic_genic_windows":
+                # Mix uppercase and lowercase softmasked repeats (~40% lowercase).
+                pattern = "ACGTACacgt"
+            else:
+                # 0% lowercase strata -> weighted and unweighted losses must be identical.
+                pattern = "ACGTGCATGC"
+            seq = (pattern * ((bp_len // len(pattern)) + 1))[:bp_len]
+            wids.append(wid)
+            s_col.append(stratum)
+            texts.append(seq)
+            bps.append(len(seq))
+            tiers.append("novel" if j % 2 == 0 else "homologous")
+            wid += 1
+        tbl = pa.table(
+            {
+                "window_id": pa.array(wids, type=pa.uint64()),
+                "stratum": pa.array(s_col, type=pa.string()),
+                "text": pa.array(texts, type=pa.string()),
+                "bp": pa.array(bps, type=pa.uint64()),
+                "homology_tier": pa.array(tiers, type=pa.string()),
+            }
+        )
+        pq.write_table(tbl, part, compression="zstd")
+        rel = f"data/stratum={stratum}/part-00000.parquet"
+        output_shards.append(
+            {
+                "stratum": stratum,
+                "path": rel,
+                "uri": f"{root}/{rel}",
+                "windows": len(wids),
+                "bp": sum(bps),
+                "tokens": sum(bps) + len(wids),
+                "file_size_bytes": part.stat().st_size,
+            }
+        )
+    (root / "manifest.json").write_text(
+        json.dumps(
+            {
+                "dataset": "synthetic-decontam-v1",
+                "output_prefix": str(root),
+                "output_shards": output_shards,
+            }
+        ),
+        encoding="utf-8",
+    )
+    return root
+
+
+def test_decontaminated_validation_determinism_batch_invariance_and_checkpoint_free_wsm(
+    tmp_path: Path,
+) -> None:
+    torch = pytest.importorskip("torch")
+    pytest.importorskip("transformers")
+
+    from marin_dna.backends.engine import BiMamba2MoeRuntime
+    from marin_dna.models.bimamba_moe.configuration_bimamba_moe import BiMamba2MoeConfig
+    from marin_dna.models.bimamba_moe.modeling_bimamba_moe import BiMamba2MoeForMaskedLM
+    from marin_dna.training.checkpoint_config import CheckpointConfig
+    from marin_dna.training.lr_schedule import (
+        LrScheduleConfig,
+        LrScheduleKind,
+        MergeCurve,
+        MergeWindowConfig,
+    )
+    from marin_dna.training.optimizers import HyperballOptimizerConfig, OptimizerKind
+    from marin_dna.training.trainer import TrainRunConfig, run_training
+    from marin_dna.training.validation import (
+        evaluate_decontaminated_mlm,
+        load_decontaminated_validation_dataset,
+    )
+    from marin_dna.training.validation_config import (
+        PHASE1_STRATA_TOKEN_SHARES,
+        ValidationConfig,
+    )
+
+    val_root = _write_synthetic_decontam_val_dataset(tmp_path / "val_ds")
+    val_cfg = ValidationConfig(
+        data_prefix=str(val_root),
+        eval_seed=2026,
+        mask_prob=0.15,
+        repeat_weight=0.1,
+        batch_size=3,
+    )
+    ds_full = load_decontaminated_validation_dataset(val_cfg)
+    assert len(ds_full.windows) == 54
+    assert len(ds_full.strata) == 9
+
+    # Deterministic stratified subsampling selects identical subset across reloads.
+    val_sub_cfg = ValidationConfig(
+        data_prefix=str(val_root),
+        eval_seed=2026,
+        max_windows_per_stratum=3,
+        batch_size=2,
+    )
+    ds_sub_a = load_decontaminated_validation_dataset(val_sub_cfg)
+    ds_sub_b = load_decontaminated_validation_dataset(val_sub_cfg)
+    assert len(ds_sub_a.windows) == 27
+    assert [w.window_id for w in ds_sub_a.windows] == [
+        w.window_id for w in ds_sub_b.windows
+    ]
+    for wa, wb in zip(ds_sub_a.windows, ds_sub_b.windows, strict=True):
+        np.testing.assert_array_equal(wa.input_ids, wb.input_ids)
+        np.testing.assert_array_equal(wa.labels, wb.labels)
+
+    # Batch-size invariance + weighted/unweighted divergence on lowercase stratum vs equality on 0%-lowercase strata.
+    spec = _tiny_test_spec()
+    torch.manual_seed(77)
+    model = BiMamba2MoeForMaskedLM(BiMamba2MoeConfig.from_spec(spec))
+    rt = BiMamba2MoeRuntime(model)
+    rep_b2 = evaluate_decontaminated_mlm(
+        rt, ds_full, repeat_weight=0.1, batch_size=2, bf16=False
+    )
+    rep_b5 = evaluate_decontaminated_mlm(
+        rt, ds_full, repeat_weight=0.1, batch_size=5, bf16=False
+    )
+    assert rep_b2.phase1_loss == pytest.approx(rep_b5.phase1_loss, abs=1e-6)
+    assert rep_b2.phase1_loss_unweighted == pytest.approx(
+        rep_b5.phase1_loss_unweighted, abs=1e-6
+    )
+    assert rep_b2.macro_loss == pytest.approx(rep_b5.macro_loss, abs=1e-6)
+    assert rep_b2.tier_loss["novel"] == pytest.approx(
+        rep_b5.tier_loss["novel"], abs=1e-6
+    )
+    assert rep_b2.tier_loss["homologous"] == pytest.approx(
+        rep_b5.tier_loss["homologous"], abs=1e-6
+    )
+
+    # Verify exact Phase-1-weighted and macro formulas from per-stratum losses.
+    expected_p1 = sum(
+        PHASE1_STRATA_TOKEN_SHARES[s] * rep_b2.per_stratum_loss[s]
+        for s in ds_full.strata
+    )
+    assert rep_b2.phase1_loss == pytest.approx(expected_p1, abs=1e-12)
+    assert rep_b2.macro_loss == pytest.approx(
+        sum(rep_b2.per_stratum_loss.values()) / 9.0, abs=1e-12
+    )
+    # Eukaryotic genic windows have lowercase bases -> weighted != unweighted; others 0% lowercase -> exact equality.
+    assert (
+        abs(
+            rep_b2.per_stratum_loss["eukaryotic_genic_windows"]
+            - rep_b2.per_stratum_loss_unweighted["eukaryotic_genic_windows"]
+        )
+        > 1e-4
+    )
+    for s in ds_full.strata:
+        if s != "eukaryotic_genic_windows":
+            assert rep_b2.per_stratum_loss[s] == pytest.approx(
+                rep_b2.per_stratum_loss_unweighted[s], abs=1e-12
+            )
+
+    # Checkpoint-free WSM mid-run + final evaluation leaves live training trajectory bitwise invariant.
+    train_ds = _write_synthetic_parquet_dataset(tmp_path / "train_ds")
+    m_base = tmp_path / "base_metrics.jsonl"
+    m_eval = tmp_path / "eval_metrics.jsonl"
+
+    run_training(
+        TrainRunConfig(
+            model_spec=spec,
+            data_prefix=str(train_ds),
+            metrics_path=m_base,
+            checkpoint=CheckpointConfig(),
+            optimizer=HyperballOptimizerConfig(
+                kind=OptimizerKind.ADAMH, learning_rate=1e-2
+            ),
+            lr_schedule=LrScheduleConfig(kind=LrScheduleKind.WSM, warmup_steps=1),
+            seq_len=32,
+            global_batch_size=2,
+            total_steps=6,
+            bf16=False,
+            deterministic_debug=True,
+            validate_dataset_schema=False,
+        )
+    )
+    res_eval = run_training(
+        TrainRunConfig(
+            model_spec=spec,
+            data_prefix=str(train_ds),
+            metrics_path=m_eval,
+            checkpoint=CheckpointConfig(),
+            validation=ValidationConfig(
+                data_prefix=str(val_root),
+                eval_seed=2026,
+                eval_every=3,
+                eval_final=True,
+                eval_merged_windows=True,
+                max_windows_per_stratum=2,
+                batch_size=2,
+            ),
+            optimizer=HyperballOptimizerConfig(
+                kind=OptimizerKind.ADAMH, learning_rate=1e-2
+            ),
+            lr_schedule=LrScheduleConfig(kind=LrScheduleKind.WSM, warmup_steps=1),
+            merge_windows=(
+                MergeWindowConfig(
+                    name="mid_wsm",
+                    window_steps=3,
+                    snapshot_every=1,
+                    curve=MergeCurve.MEAN,
+                    target_step=3,
+                ),
+                MergeWindowConfig(
+                    name="final_wsm",
+                    window_steps=3,
+                    snapshot_every=1,
+                    curve=MergeCurve.ONE_MINUS_SQRT,
+                    reproject_hyperball=True,
+                ),
+            ),
+            seq_len=32,
+            global_batch_size=2,
+            total_steps=6,
+            bf16=False,
+            deterministic_debug=True,
+            validate_dataset_schema=False,
+        )
+    )
+    assert res_eval["merged_checkpoints"] == []
+    assert [e["window"] for e in res_eval["merged_evals"]] == ["mid_wsm", "final_wsm"]
+    assert [e["step"] for e in res_eval["live_evals"]] == [3, 6]
+
+    base_rows = [
+        json.loads(ln) for ln in m_base.read_text(encoding="utf-8").splitlines()
+    ]
+    eval_rows = [
+        json.loads(ln) for ln in m_eval.read_text(encoding="utf-8").splitlines()
+    ]
+    assert [r["train/loss"] for r in base_rows] == [r["train/loss"] for r in eval_rows]
+    assert "val/loss" in eval_rows[2]
+    assert "val_wsm/mid_wsm/loss" in eval_rows[2]
+    assert "val_wsm/mid_wsm/loss_unweighted" in eval_rows[2]
+    assert "val_wsm/final_wsm/loss" in eval_rows[5]
+    assert "val_wsm/final_wsm/stratum/eukaryotic_genic_windows/loss" in eval_rows[5]
+    assert "val_wsm/final_wsm/tier/novel/loss" in eval_rows[5]
+
+
+def test_mixed_strata_batching_proportions_replay_and_shared_arrow_cache(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import types
+
+    from marin_dna.training.data import (
+        DeterministicParquetSampler,
+        ParquetShardInfo,
+        PrefetchingParquetLoader,
+    )
+
+    # 3 strata with skewed token weights (60% / 30% / 10%) and distinct DNA signatures.
+    s3_root = tmp_path / "fake_s3"
+    specs = [
+        ("stratum_a", 600_000, "AAAA" * 32),
+        ("stratum_b", 300_000, "CCCC" * 32),
+        ("stratum_c", 100_000, "GGGG" * 32),
+    ]
+    shards: list[ParquetShardInfo] = []
+    for name, tok_weight, seq in specs:
+        p = s3_root / "ds" / f"stratum={name}" / "part-00000.parquet"
+        p.parent.mkdir(parents=True, exist_ok=True)
+        tbl = pa.table(
+            {
+                "source_id": pa.array([0, 1], type=pa.uint64()),
+                "text": pa.array([seq, seq], type=pa.string()),
+                "bp": pa.array([len(seq), len(seq)], type=pa.uint64()),
+            }
+        )
+        pq.write_table(tbl, p, compression="zstd")
+        shards.append(
+            ParquetShardInfo(
+                uri=f"s3://bucket/ds/stratum={name}/part-00000.parquet",
+                stratum=name,
+                actual_tokens=tok_weight,
+                size_bytes=p.stat().st_size,
+                records=2,
+            )
+        )
+
+    open_counts: dict[str, int] = {}
+
+    class _CountingStoragePath:
+        def __init__(self, uri: str) -> None:
+            self._uri = str(uri).rstrip("/")
+
+        def _local(self) -> Path:
+            assert self._uri.startswith("s3://bucket/")
+            return s3_root / self._uri[len("s3://bucket/") :]
+
+        def open(self, mode: str = "rb", **_kwargs: object):
+            open_counts[self._uri] = open_counts.get(self._uri, 0) + 1
+            return self._local().open(mode)
+
+    fake_pkg = types.ModuleType("rigging")
+    fake_fs = types.ModuleType("rigging.filesystem")
+    fake_sp = types.ModuleType("rigging.filesystem.storage_path")
+    fake_sp.StoragePath = _CountingStoragePath  # type: ignore[attr-defined]
+    monkeypatch.setitem(sys.modules, "rigging", fake_pkg)
+    monkeypatch.setitem(sys.modules, "rigging.filesystem", fake_fs)
+    monkeypatch.setitem(sys.modules, "rigging.filesystem.storage_path", fake_sp)
+
+    cache_dir = tmp_path / "shared_rg_cache"
+    sampler1 = DeterministicParquetSampler(
+        shards, seed=42, seq_len=32, steps_per_shard=16, local_cache_dir=cache_dir
+    )
+    try:
+        # Single step mixes multiple strata across samples.
+        _batch0, _sh, step0_strata = sampler1.sample_batch_with_meta(0, range(32))
+        assert len(step0_strata) >= 2
+
+        # Empirical proportions across 2,000 samples match 60/30/10 shares closely.
+        counts = {"stratum_a": 0, "stratum_b": 0, "stratum_c": 0}
+        for step in range(25):
+            for s_idx in range(80):
+                counts[sampler1._stratum_for_sample(step, s_idx)] += 1
+        assert counts["stratum_a"] / 2000.0 == pytest.approx(0.60, abs=0.03)
+        assert counts["stratum_b"] / 2000.0 == pytest.approx(0.30, abs=0.03)
+        assert counts["stratum_c"] / 2000.0 == pytest.approx(0.10, abs=0.03)
+
+        # World-size invariance on mixed-strata batches.
+        b_full = sampler1.sample_batch(0, range(16))
+        b_p0 = sampler1.sample_batch(0, range(8))
+        b_p1 = sampler1.sample_batch(0, range(8, 16))
+        np.testing.assert_array_equal(
+            b_full.input_ids, np.concatenate([b_p0.input_ids, b_p1.input_ids], axis=0)
+        )
+        np.testing.assert_array_equal(
+            b_full.labels, np.concatenate([b_p0.labels, b_p1.labels], axis=0)
+        )
+    finally:
+        sampler1.close()
+
+    opens_after_first = dict(open_counts)
+    assert len(list(cache_dir.glob("*.arrow"))) == len(step0_strata)
+
+    # A second independent sampler/loader sharing cache_dir performs ZERO additional S3 opens!
+    with PrefetchingParquetLoader(
+        shards,
+        start_step=0,
+        end_step=4,
+        sample_indices=range(16),
+        seed=42,
+        seq_len=32,
+        steps_per_shard=16,
+        num_workers=2,
+        prefetch_steps=3,
+        local_cache_dir=cache_dir,
+        use_subprocess=False,
+    ) as loader2:
+        b_cached = loader2.next_batch(0)
+        np.testing.assert_array_equal(b_cached.input_ids, b_full.input_ids)
+        np.testing.assert_array_equal(b_cached.labels, b_full.labels)
+    assert open_counts == opens_after_first
+
+
+def _fsdp_cp_ep_eval_worker(
+    rank: int,
+    dp: int,
+    cp: int,
+    ep: int,
+    port: int,
+    train_ds: str,
+    val_ds: str,
+    metrics_file: str,
+    out_file: str,
+) -> None:
+    import torch
+    import torch.distributed as dist
+
+    from marin_dna.backends.distributed import ParallelConfig
+    from marin_dna.training.checkpoint_config import CheckpointConfig
+    from marin_dna.training.lr_schedule import (
+        LrScheduleConfig,
+        LrScheduleKind,
+        MergeCurve,
+        MergeWindowConfig,
+    )
+    from marin_dna.training.optimizers import HyperballOptimizerConfig, OptimizerKind
+    from marin_dna.training.trainer import TrainRunConfig, run_training
+    from marin_dna.training.validation_config import ValidationConfig
+
+    world = dp * cp
+    os.environ["MASTER_ADDR"] = "127.0.0.1"
+    os.environ["MASTER_PORT"] = str(port)
+    dist.init_process_group("gloo", rank=rank, world_size=world)
+    try:
+        spec = _tiny_test_spec()
+        res = run_training(
+            TrainRunConfig(
+                model_spec=spec,
+                data_prefix=train_ds,
+                metrics_path=Path(metrics_file),
+                parallel=ParallelConfig(dp=dp, cp=cp, ep=ep),
+                checkpoint=CheckpointConfig(),
+                validation=ValidationConfig(
+                    data_prefix=val_ds,
+                    eval_seed=2026,
+                    eval_every=0,
+                    eval_final=True,
+                    eval_merged_windows=True,
+                    max_windows_per_stratum=2,
+                    batch_size=2,
+                ),
+                optimizer=HyperballOptimizerConfig(
+                    kind=OptimizerKind.MUONH, learning_rate=1e-2, adam_lr=5e-3
+                ),
+                lr_schedule=LrScheduleConfig(kind=LrScheduleKind.WSM, warmup_steps=1),
+                merge_windows=(
+                    MergeWindowConfig(
+                        name="mid",
+                        window_steps=2,
+                        snapshot_every=1,
+                        curve=MergeCurve.MEAN,
+                        target_step=2,
+                        reproject_hyperball=True,
+                    ),
+                ),
+                seq_len=32,
+                global_batch_size=2,
+                total_steps=3,
+                repeat_weight=0.1,
+                bf16=False,
+                deterministic_debug=True,
+                validate_dataset_schema=False,
+            )
+        )
+        if rank == 0:
+            torch.save(res, out_file)
+    finally:
+        dist.destroy_process_group()
+
+
+def test_fsdp2_cp_ep_softmask_tripwires_and_in_memory_wsm_eval(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    torch = pytest.importorskip("torch")
+    pytest.importorskip("transformers")
+    import torch.multiprocessing as mp
+
+    train_ds = _write_synthetic_parquet_dataset(tmp_path / "train_ds")
+    val_ds = _write_synthetic_decontam_val_dataset(tmp_path / "val_ds")
+    out_dist = tmp_path / "dist_res.pt"
+    metrics_dist = tmp_path / "dist_metrics.jsonl"
+
+    mp.spawn(
+        _fsdp_cp_ep_eval_worker,
+        args=(
+            1,
+            2,
+            2,
+            _free_tcp_port(),
+            str(train_ds),
+            str(val_ds),
+            str(metrics_dist),
+            str(out_dist),
+        ),
+        nprocs=2,
+        join=True,
+    )
+    res_dist = torch.load(out_dist, weights_only=False)
+    assert res_dist["final_step"] == 3
+    assert res_dist["merged_checkpoints"] == []
+    assert len(res_dist["merged_evals"]) == 1
+    assert len(res_dist["live_evals"]) == 1
+
+    # Compare distributed CPU gloo DP=1, CP=2, EP=2 against single-rank CPU DP=1, CP=1, EP=1
+    # so both sides execute the same FP32 MuonH Newton-Schulz path even on GPU hosts.
+    monkeypatch.setattr(torch.cuda, "is_available", lambda: False)
+    from marin_dna.training.checkpoint_config import CheckpointConfig
+    from marin_dna.training.lr_schedule import (
+        LrScheduleConfig,
+        LrScheduleKind,
+        MergeCurve,
+        MergeWindowConfig,
+    )
+    from marin_dna.training.optimizers import HyperballOptimizerConfig, OptimizerKind
+    from marin_dna.training.trainer import TrainRunConfig, run_training
+    from marin_dna.training.validation_config import ValidationConfig
+
+    metrics_single = tmp_path / "single_metrics.jsonl"
+    res_single = run_training(
+        TrainRunConfig(
+            model_spec=_tiny_test_spec(),
+            data_prefix=str(train_ds),
+            metrics_path=metrics_single,
+            checkpoint=CheckpointConfig(),
+            validation=ValidationConfig(
+                data_prefix=str(val_ds),
+                eval_seed=2026,
+                eval_every=0,
+                eval_final=True,
+                eval_merged_windows=True,
+                max_windows_per_stratum=2,
+                batch_size=2,
+            ),
+            optimizer=HyperballOptimizerConfig(
+                kind=OptimizerKind.MUONH, learning_rate=1e-2, adam_lr=5e-3
+            ),
+            lr_schedule=LrScheduleConfig(kind=LrScheduleKind.WSM, warmup_steps=1),
+            merge_windows=(
+                MergeWindowConfig(
+                    name="mid",
+                    window_steps=2,
+                    snapshot_every=1,
+                    curve=MergeCurve.MEAN,
+                    target_step=2,
+                    reproject_hyperball=True,
+                ),
+            ),
+            seq_len=32,
+            global_batch_size=2,
+            total_steps=3,
+            repeat_weight=0.1,
+            bf16=False,
+            deterministic_debug=True,
+            validate_dataset_schema=False,
+        )
+    )
+    rows_d = [
+        json.loads(ln) for ln in metrics_dist.read_text(encoding="utf-8").splitlines()
+    ]
+    rows_s = [
+        json.loads(ln) for ln in metrics_single.read_text(encoding="utf-8").splitlines()
+    ]
+    for rd, rs in zip(rows_d, rows_s, strict=True):
+        assert rd["train/loss"] == pytest.approx(rs["train/loss"], abs=1e-4)
+        assert rd["train/loss_unweighted"] == pytest.approx(
+            rs["train/loss_unweighted"], abs=1e-4
+        )
+        assert rd["optim/grad_norm_unconstrained"] == pytest.approx(
+            rs["optim/grad_norm_unconstrained"], abs=1e-4
+        )
+        assert rd["norms/router_rms"] == pytest.approx(rs["norms/router_rms"], abs=1e-5)
+        assert rd["norms/embed_rms"] == pytest.approx(rs["norms/embed_rms"], abs=1e-5)
+        assert rd["norms/final_norm_rms"] == pytest.approx(
+            rs["norms/final_norm_rms"], abs=1e-5
+        )
+        assert rd["mamba/decay_rate_max"] == pytest.approx(
+            rs["mamba/decay_rate_max"], abs=1e-5
+        )
+        assert rd["mamba/dt_bias_rms"] == pytest.approx(
+            rs["mamba/dt_bias_rms"], abs=1e-5
+        )
+        assert rd["moe/routing_entropy_norm"] == pytest.approx(
+            rs["moe/routing_entropy_norm"], abs=1e-4
+        )
+        assert rd["moe/min_layer_expert_grad_ratio"] == pytest.approx(
+            rs["moe/min_layer_expert_grad_ratio"], abs=1e-4
+        )
+        assert rd["activations/residual_rms"] == pytest.approx(
+            rs["activations/residual_rms"], abs=1e-4
+        )
+        assert rd["optim/hyperball_max_drift"] < 1e-4
+
+    assert res_dist["merged_evals"][0]["report"]["phase1_loss"] == pytest.approx(
+        res_single["merged_evals"][0]["report"]["phase1_loss"], abs=1e-4
+    )
+    assert res_dist["live_evals"][0]["report"]["phase1_loss"] == pytest.approx(
+        res_single["live_evals"][0]["report"]["phase1_loss"], abs=1e-4
+    )
+
+
+def test_shared_row_group_store_concurrent_ram_eviction_no_use_after_close(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import types
+    from concurrent.futures import ThreadPoolExecutor
+
+    from marin_dna.training.data import (
+        DeterministicParquetSampler,
+        ParquetShardInfo,
+        _SharedRowGroupStore,
+    )
+
+    s3_root = tmp_path / "fake_s3"
+    shards: list[ParquetShardInfo] = []
+    expected_by_idx: dict[int, str] = {}
+    bases = ("A", "C", "G", "T")
+    for idx in range(6):
+        seq = (bases[idx % 4] * 16 + bases[(idx + 1) % 4] * 16) * 8
+        expected_by_idx[idx] = seq
+        p = s3_root / "ds" / f"stratum=s{idx}" / "part-00000.parquet"
+        p.parent.mkdir(parents=True, exist_ok=True)
+        tbl = pa.table(
+            {
+                "source_id": pa.array([idx * 2, idx * 2 + 1], type=pa.uint64()),
+                "text": pa.array([seq, seq], type=pa.string()),
+                "bp": pa.array([len(seq), len(seq)], type=pa.uint64()),
+            }
+        )
+        pq.write_table(tbl, p, compression="zstd")
+        shards.append(
+            ParquetShardInfo(
+                uri=f"s3://bucket/ds/stratum=s{idx}/part-00000.parquet",
+                stratum=f"s{idx}",
+                actual_tokens=len(seq) * 2,
+                size_bytes=p.stat().st_size,
+                records=2,
+            )
+        )
+
+    class _LocalFakeStoragePath:
+        def __init__(self, uri: str) -> None:
+            self._uri = str(uri).rstrip("/")
+
+        def open(self, mode: str = "rb", **_kwargs: object):
+            local = s3_root / self._uri[len("s3://bucket/") :]
+            return local.open(mode)
+
+    fake_pkg = types.ModuleType("rigging")
+    fake_fs = types.ModuleType("rigging.filesystem")
+    fake_sp = types.ModuleType("rigging.filesystem.storage_path")
+    fake_sp.StoragePath = _LocalFakeStoragePath  # type: ignore[attr-defined]
+    monkeypatch.setitem(sys.modules, "rigging", fake_pkg)
+    monkeypatch.setitem(sys.modules, "rigging.filesystem", fake_fs)
+    monkeypatch.setitem(sys.modules, "rigging.filesystem.storage_path", fake_sp)
+
+    # Force aggressive RAM eviction (max_ram_entries=2 across 6 mmap-backed shards)
+    # under 6 concurrent reader threads slicing zero-copy memoryviews.
+    cache_dir = tmp_path / "mmap_cache"
+    store = _SharedRowGroupStore(
+        validate_schema=True,
+        max_ram_entries=2,
+        local_cache_dir=cache_dir,
+    )
+    sampler = DeterministicParquetSampler(
+        shards, seed=7, seq_len=64, steps_per_shard=1, _shared_store=store
+    )
+
+    def _reader_task(worker_id: int) -> None:
+        for step in range(40):
+            idx = (worker_id + step) % len(shards)
+            entry = store.read_row_group(shards[idx], 0)
+            # Trigger concurrent evictions while holding and reading zero-copy views.
+            _ = store.read_row_group(shards[(idx + 1) % len(shards)], 0)
+            _ = store.read_row_group(shards[(idx + 2) % len(shards)], 0)
+            sliced = sampler._slice_row_text(entry, 0, start=0, length=64)
+            assert sliced == expected_by_idx[idx][:64]
+
+    try:
+        with ThreadPoolExecutor(max_workers=6) as ex:
+            futs = [ex.submit(_reader_task, w) for w in range(6)]
+            for f in futs:
+                f.result()
+    finally:
+        store.close()
+
+
+def _cp2_chunk128_val_worker(
+    rank: int, port: int, val_root: str, out_file: str
+) -> None:
+    import torch
+    import torch.distributed as dist
+
+    from marin_dna.backends.distributed import ParallelConfig, build_parallel_mesh
+    from marin_dna.backends.engine import BiMamba2MoeRuntime, apply_fsdp2
+    from marin_dna.backends.ops import ReferenceBlockOps
+    from marin_dna.models.bimamba_moe.configuration_bimamba_moe import BiMamba2MoeConfig
+    from marin_dna.models.bimamba_moe.modeling_bimamba_moe import BiMamba2MoeForMaskedLM
+    from marin_dna.models.bimamba_moe.spec import BiMamba2MoeSpec
+    from marin_dna.training.validation import (
+        evaluate_decontaminated_mlm,
+        load_decontaminated_validation_dataset,
+    )
+    from marin_dna.training.validation_config import ValidationConfig
+
+    os.environ["MASTER_ADDR"] = "127.0.0.1"
+    os.environ["MASTER_PORT"] = str(port)
+    dist.init_process_group("gloo", rank=rank, world_size=2)
+    try:
+        spec = BiMamba2MoeSpec(
+            vocab_size=64,
+            hidden_size=32,
+            num_hidden_layers=1,
+            num_heads=2,
+            head_dim=32,
+            expand=2,
+            d_state=8,
+            ngroups=1,
+            d_conv=4,
+            chunk_size=128,
+            num_experts=4,
+            num_experts_per_token=2,
+            moe_intermediate_size=32,
+            shared_expert_intermediate_size=32,
+        )
+        mesh = build_parallel_mesh(ParallelConfig(dp=1, cp=2, ep=1), device_type="cpu")
+        torch.manual_seed(91)
+        model = BiMamba2MoeForMaskedLM(BiMamba2MoeConfig.from_spec(spec))
+        apply_fsdp2(model, mesh, param_dtype=torch.float32, reduce_dtype=torch.float32)
+        rt = BiMamba2MoeRuntime(
+            model, block_ops=ReferenceBlockOps(), parallel_mesh=mesh
+        )
+        ds = load_decontaminated_validation_dataset(
+            ValidationConfig(
+                data_prefix=val_root,
+                eval_seed=2026,
+                require_all_phase1_strata=False,
+                batch_size=1,
+            )
+        )
+        ticks = 0
+
+        def _tick() -> None:
+            nonlocal ticks
+            ticks += 1
+
+        rep = evaluate_decontaminated_mlm(
+            rt,
+            ds,
+            repeat_weight=0.1,
+            batch_size=1,
+            bf16=False,
+            parallel_mesh=mesh,
+            device=torch.device("cpu"),
+            on_progress=_tick,
+        )
+        if rank == 0:
+            torch.save({"report": rep, "ticks": ticks}, out_file)
+    finally:
+        dist.destroy_process_group()
+
+
+def test_decontaminated_validation_cp1_vs_cp2_exact_parity_at_chunk128(
+    tmp_path: Path,
+) -> None:
+    torch = pytest.importorskip("torch")
+    pytest.importorskip("transformers")
+    import torch.multiprocessing as mp
+
+    from marin_dna.backends.engine import BiMamba2MoeRuntime
+    from marin_dna.models.bimamba_moe.configuration_bimamba_moe import BiMamba2MoeConfig
+    from marin_dna.models.bimamba_moe.modeling_bimamba_moe import BiMamba2MoeForMaskedLM
+    from marin_dna.models.bimamba_moe.spec import BiMamba2MoeSpec
+    from marin_dna.training.validation import (
+        eval_alignment_for_model,
+        evaluate_decontaminated_mlm,
+        load_decontaminated_validation_dataset,
+        padded_length_for_window,
+    )
+    from marin_dna.training.validation_config import ValidationConfig
+
+    # Verify padded lengths are identical across cp=1, 2, 4, 8 at chunk_size=128
+    # for both short (<= 128 bp) and full 8,000 bp windows.
+    for bp in (96, 128, 600, 3000, 8000):
+        lens = {
+            padded_length_for_window(
+                bp, align=eval_alignment_for_model(chunk_size=128, cp_size=cp)
+            )
+            for cp in (1, 2, 4, 8)
+        }
+        assert len(lens) == 1, f"CP-dependent padded_len for bp={bp}: {lens}"
+
+    val_root = tmp_path / "val_cp"
+    euk_dir = val_root / "data" / "stratum=eukaryotic_genic_windows"
+    euk_dir.mkdir(parents=True, exist_ok=True)
+    short_seq = ("ACGTacgtGGCC" * 9)[:100]  # <= 128 bp
+    long_seq = ("ACGTACacgtGGCC" * 600)[:8000]  # full 8,000 bp
+    tbl = pa.table(
+        {
+            "window_id": pa.array([0, 1], type=pa.uint64()),
+            "stratum": pa.array(
+                ["eukaryotic_genic_windows", "eukaryotic_genic_windows"],
+                type=pa.string(),
+            ),
+            "text": pa.array([short_seq, long_seq], type=pa.string()),
+            "bp": pa.array([len(short_seq), len(long_seq)], type=pa.uint64()),
+            "homology_tier": pa.array(["novel", "homologous"], type=pa.string()),
+        }
+    )
+    pq.write_table(tbl, euk_dir / "part-00000.parquet", compression="zstd")
+
+    spec = BiMamba2MoeSpec(
+        vocab_size=64,
+        hidden_size=32,
+        num_hidden_layers=1,
+        num_heads=2,
+        head_dim=32,
+        expand=2,
+        d_state=8,
+        ngroups=1,
+        d_conv=4,
+        chunk_size=128,
+        num_experts=4,
+        num_experts_per_token=2,
+        moe_intermediate_size=32,
+        shared_expert_intermediate_size=32,
+    )
+    torch.manual_seed(91)
+    model_cp1 = BiMamba2MoeForMaskedLM(BiMamba2MoeConfig.from_spec(spec))
+    rt_cp1 = BiMamba2MoeRuntime(model_cp1)
+    ds = load_decontaminated_validation_dataset(
+        ValidationConfig(
+            data_prefix=str(val_root),
+            eval_seed=2026,
+            require_all_phase1_strata=False,
+            batch_size=1,
+        )
+    )
+    ticks_cp1 = 0
+
+    def _tick_cp1() -> None:
+        nonlocal ticks_cp1
+        ticks_cp1 += 1
+
+    rep_cp1 = evaluate_decontaminated_mlm(
+        rt_cp1,
+        ds,
+        repeat_weight=0.1,
+        batch_size=1,
+        bf16=False,
+        device=torch.device("cpu"),
+        on_progress=_tick_cp1,
+    )
+    assert ticks_cp1 == 2
+
+    out_cp2 = tmp_path / "cp2_val.pt"
+    mp.spawn(
+        _cp2_chunk128_val_worker,
+        args=(_free_tcp_port(), str(val_root), str(out_cp2)),
+        nprocs=2,
+        join=True,
+    )
+    payload_cp2 = torch.load(out_cp2, weights_only=False)
+    rep_cp2 = payload_cp2["report"]
+    assert payload_cp2["ticks"] == 2
+    assert rep_cp2.phase1_loss == pytest.approx(rep_cp1.phase1_loss, abs=1e-5)
+    assert rep_cp2.phase1_loss_unweighted == pytest.approx(
+        rep_cp1.phase1_loss_unweighted, abs=1e-5
+    )
+    assert rep_cp2.tier_loss["novel"] == pytest.approx(
+        rep_cp1.tier_loss["novel"], abs=1e-5
+    )
+    assert rep_cp2.tier_loss["homologous"] == pytest.approx(
+        rep_cp1.tier_loss["homologous"], abs=1e-5
+    )
+
+
+def test_temporary_model_weights_restores_on_mid_copy_error_and_avoids_all_cuda_rng(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    torch = pytest.importorskip("torch")
+    from marin_dna.training.merging import temporary_model_weights
+
+    def _forbid_rng_all(*_args: object, **_kwargs: object) -> None:
+        raise AssertionError("Must not call get_rng_state_all/set_rng_state_all")
+
+    monkeypatch.setattr(torch.cuda, "get_rng_state_all", _forbid_rng_all)
+    monkeypatch.setattr(torch.cuda, "set_rng_state_all", _forbid_rng_all)
+
+    model = torch.nn.Sequential(
+        torch.nn.Linear(4, 4, bias=False),
+        torch.nn.Linear(4, 4, bias=False),
+    )
+    orig_w0 = model[0].weight.detach().clone()
+    orig_w1 = model[1].weight.detach().clone()
+
+    # Second buffer has mismatched shape to force an exception after first weight is overwritten.
+    bad_buffers = {
+        "0.weight": torch.zeros_like(orig_w0),
+        "1.weight": torch.zeros(2, 2),
+    }
+    with (
+        pytest.raises(RuntimeError),
+        temporary_model_weights(model, bad_buffers),
+    ):
+        pass
+
+    assert torch.equal(model[0].weight, orig_w0)
+    assert torch.equal(model[1].weight, orig_w1)

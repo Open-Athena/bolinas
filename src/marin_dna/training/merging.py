@@ -3,7 +3,8 @@
 import json
 import time
 from collections import defaultdict
-from collections.abc import Sequence
+from collections.abc import Callable, Iterator, Sequence
+from contextlib import contextmanager
 from dataclasses import asdict, dataclass
 from typing import Any
 
@@ -66,6 +67,90 @@ def _canonical_param_map(model: torch.nn.Module) -> dict[str, torch.nn.Parameter
         name.replace("._checkpoint_wrapped_module.", "."): param
         for name, param in model.named_parameters()
     }
+
+
+def _canonical_state_tensor_map(model: torch.nn.Module) -> dict[str, torch.Tensor]:
+    """Map canonical state keys to live parameter/buffer tensors on ``model``."""
+    out: dict[str, torch.Tensor] = {}
+    for name, param in model.named_parameters():
+        out[name.replace("._checkpoint_wrapped_module.", ".")] = param
+    for name, buf in model.named_buffers():
+        out[name.replace("._checkpoint_wrapped_module.", ".")] = buf
+    return out
+
+
+def _reshard_fsdp2_modules(model: torch.nn.Module) -> None:
+    """Reshard any FSDP2-wrapped modules so sharded DTensor params are active."""
+    for mod in model.modules():
+        reshard_fn = getattr(mod, "reshard", None)
+        if callable(reshard_fn):
+            reshard_fn()
+
+
+@contextmanager
+def temporary_model_weights(
+    model: torch.nn.Module,
+    merged_buffers: dict[str, torch.Tensor],
+) -> Iterator[None]:
+    """Swap rank-local model weights/buffers in place and restore them bit-for-bit on exit.
+
+    Preserves all ``nn.Parameter`` object identities, FSDP2/DTensor sharding metadata,
+    optimizer parameter references, training mode, and PyTorch RNG state so mid-run
+    in-memory WSM evaluations leave the live training trajectory invariant.
+    """
+    _reshard_fsdp2_modules(model)
+    state_map = _canonical_state_tensor_map(model)
+    missing = sorted(set(state_map.keys()) - set(merged_buffers.keys()))
+    if missing:
+        raise KeyError(f"Merged buffers missing live model keys: {missing[:5]}")
+
+    saved_live: dict[str, torch.Tensor] = {}
+    was_training = model.training
+    cpu_rng_state = torch.random.get_rng_state()
+    cuda_devices = sorted(
+        {
+            (t.to_local() if hasattr(t, "to_local") else t).device
+            for t in state_map.values()
+            if (t.to_local() if hasattr(t, "to_local") else t).is_cuda
+        },
+        key=lambda d: d.index or 0,
+    )
+    cuda_rng_states = {dev: torch.cuda.get_rng_state(dev) for dev in cuda_devices}
+
+    try:
+        with torch.no_grad():
+            for key, live_tensor in state_map.items():
+                live_local = (
+                    live_tensor.to_local()
+                    if hasattr(live_tensor, "to_local")
+                    else live_tensor
+                )
+                saved_live[key] = live_local.detach().cpu().clone()
+                src = merged_buffers[key]
+                live_local.data.copy_(
+                    src.to(device=live_local.device, dtype=live_local.dtype)
+                )
+        model.eval()
+        yield
+    finally:
+        # Discard any unsharded root FSDP2 parameter buffers retained after no_grad forward.
+        _reshard_fsdp2_modules(model)
+        state_map_after = _canonical_state_tensor_map(model)
+        with torch.no_grad():
+            for key, saved_cpu in saved_live.items():
+                live_tensor = state_map_after[key]
+                live_local = (
+                    live_tensor.to_local()
+                    if hasattr(live_tensor, "to_local")
+                    else live_tensor
+                )
+                live_local.data.copy_(
+                    saved_cpu.to(device=live_local.device, dtype=live_local.dtype)
+                )
+        model.train(was_training)
+        torch.random.set_rng_state(cpu_rng_state)
+        for dev, rng_state in cuda_rng_states.items():
+            torch.cuda.set_rng_state(rng_state, dev)
 
 
 @torch.no_grad()
@@ -525,14 +610,23 @@ class WsmMergeManager:
         model: torch.nn.Module,
         total_tokens: int,
         total_flops: float,
-        permanent_root: str,
+        permanent_root: str | None = None,
         git_sha: str,
         rank: int = 0,
         parallel_mesh: ParallelMesh | None = None,
         global_num_experts: int | None = None,
         process_group: dist.ProcessGroup | None = None,
+        on_merged_ready: (
+            Callable[[MergeWindowConfig, int, dict[str, torch.Tensor]], None] | None
+        ) = None,
     ) -> list[MergedCheckpointCommit]:
-        """Update any accumulators scheduled at ``completed_step`` and flush completed ones."""
+        """Update any accumulators scheduled at ``completed_step`` and flush completed ones.
+
+        When ``permanent_root`` is configured, persists each completed window as a
+        weights-only DCP artifact. When ``on_merged_ready`` is provided, invokes it
+        with the completed rank-local CPU FP32 buffers (after optional Hyperball
+        reprojection) before freeing the accumulator buffers.
+        """
         due = [acc for acc in self._accumulators if acc.wants_snapshot(completed_step)]
         if not due:
             return []
@@ -553,30 +647,38 @@ class WsmMergeManager:
         if not flushing:
             return []
 
-        model_sd_template = remap_ep_model_state_dict_for_dcp(
-            model_sd,
-            parallel_mesh=parallel_mesh,
-            global_num_experts=global_num_experts,
+        model_sd_template = (
+            remap_ep_model_state_dict_for_dcp(
+                model_sd,
+                parallel_mesh=parallel_mesh,
+                global_num_experts=global_num_experts,
+            )
+            if permanent_root is not None
+            else None
         )
         commits: list[MergedCheckpointCommit] = []
         for acc in flushing:
             assert acc._buffers is not None
             if acc.config.reproject_hyperball:
                 _reproject_hyperball_buffers_inplace(acc._buffers, model)
-            commit = save_merged_checkpoint(
-                acc._buffers,
-                model_sd_template,
-                permanent_root=permanent_root,
-                window=acc.config,
-                target_step=acc.target_step,
-                snapshot_steps=acc.snapshot_steps,
-                weights=acc.weights,
-                total_tokens=total_tokens,
-                total_flops=total_flops,
-                git_sha=git_sha,
-                rank=rank,
-                process_group=process_group,
-            )
+            if permanent_root is not None:
+                assert model_sd_template is not None
+                commit = save_merged_checkpoint(
+                    acc._buffers,
+                    model_sd_template,
+                    permanent_root=permanent_root,
+                    window=acc.config,
+                    target_step=acc.target_step,
+                    snapshot_steps=acc.snapshot_steps,
+                    weights=acc.weights,
+                    total_tokens=total_tokens,
+                    total_flops=total_flops,
+                    git_sha=git_sha,
+                    rank=rank,
+                    process_group=process_group,
+                )
+                commits.append(commit)
+            if on_merged_ready is not None:
+                on_merged_ready(acc.config, acc.target_step, acc._buffers)
             acc.mark_completed_and_free()
-            commits.append(commit)
         return commits

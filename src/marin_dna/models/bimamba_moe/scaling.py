@@ -62,7 +62,7 @@ class ScalingHeuristic:
     """Deterministic target FLOPs -> Bi-Mamba-2 MoE model and optimizer schedule (v0).
 
     Follows Marin defaults:
-    - Architecture: E=256, k=4, d_ff=ceil((d/2)/128)*128, d_shared=d,
+    - Architecture: E=256, k=4, d_ff=ceil((d/2)/64)*64, d_shared=d,
       L=round(d / (64 + 4*log2(d) - 9)), head_dim=64, expand=2, d_state=128,
       ngroups=1, d_conv=4, chunk_size=128, vocab_size=64.
     - Schedule/LR (Marin May-Recipe):

@@ -3,13 +3,17 @@
 from collections import defaultdict
 from collections.abc import Iterable
 from dataclasses import dataclass
-from enum import StrEnum
 from typing import Any
 
 import torch
 import torch.distributed as dist
 from torch.distributed.tensor import DTensor, Shard, distribute_tensor
 from torch.optim import Optimizer
+
+from marin_dna.training.optimizer_config import (
+    HyperballOptimizerConfig,
+    OptimizerKind,
+)
 
 # Quintic Newton-Schulz coefficients from NVIDIA-NeMo/Emerging-Optimizers (matching Levanter).
 QUINTIC_COEFFICIENTS: tuple[tuple[float, float, float], ...] = (
@@ -24,28 +28,12 @@ _NORM_FLOOR = 1e-10
 _NS_BATCH_CHUNK = 512
 
 
-class OptimizerKind(StrEnum):
-    """Supported optimizer families."""
-
-    ADAMH = "adamh"
-    MUONH = "muonh"
-
-
 @dataclass(frozen=True)
-class HyperballOptimizerConfig:
-    """Configuration matching Levanter's AdamHConfig and MuonHConfig."""
+class GradNormStats:
+    """Global and unconstrained pre-clip gradient L2 norms."""
 
-    kind: OptimizerKind = OptimizerKind.ADAMH
-    learning_rate: float = 1e-3
-    adam_lr: float = 6e-4
-    beta1: float = 0.9062
-    beta2: float = 0.95
-    epsilon: float = 1e-8
-    momentum: float = 0.95
-    nesterov: bool = True
-    ns_steps: int = 5
-    muon_epsilon: float = 1e-8
-    max_grad_norm: float | None = 1.0
+    total: float
+    unconstrained: float
 
 
 @dataclass(frozen=True)
@@ -184,7 +172,13 @@ def norm_preserving_update_inplace(
 
 def is_hyperball_constrained(name: str, param: torch.Tensor) -> bool:
     """Return True if ``param`` is sphere-norm constrained under AdamH/MuonH."""
-    return "embed_tokens" not in name and "conv1d" not in name and param.ndim >= 2
+    parts = name.split(".")
+    return (
+        "embed_tokens" not in name
+        and "conv1d" not in name
+        and "router" not in parts
+        and param.ndim >= 2
+    )
 
 
 def classify_parameter_role(name: str, param: torch.Tensor, kind: OptimizerKind) -> str:
@@ -210,6 +204,53 @@ def _param_shard_weight(
 
 
 @torch.no_grad()
+def clip_grad_norm_with_stats_distributed(
+    params: Iterable[tuple[str, torch.Tensor]],
+    max_grad_norm: float | None,
+    *,
+    cp_size: int = 1,
+    ep_size: int = 1,
+) -> GradNormStats:
+    """Compute global and unconstrained gradient L2 norms across FSDP2/EP/CP and clip."""
+    _ = cp_size
+    world_size = dist.get_world_size() if dist.is_initialized() else 1
+    g_locals: list[torch.Tensor] = []
+    g_fp32s: list[torch.Tensor] = []
+    weights: list[float] = []
+    uncon_weights: list[float] = []
+
+    for name, p in params:
+        if p.grad is None:
+            continue
+        g_local = p.grad.to_local() if hasattr(p.grad, "to_local") else p.grad
+        g_locals.append(g_local)
+        g_fp32s.append(g_local if g_local.dtype == torch.float32 else g_local.float())
+        sw = _param_shard_weight(name, p, ep_size=ep_size, world_size=world_size)
+        weights.append(sw)
+        uncon_weights.append(sw if not is_hyperball_constrained(name, p) else 0.0)
+
+    if not g_locals:
+        return GradNormStats(total=0.0, unconstrained=0.0)
+
+    device = g_locals[0].device
+    norms = torch._foreach_norm(g_fp32s, 2.0)
+    sq_vec = torch.stack(norms).float().square()
+    w_vec = torch.tensor(weights, dtype=torch.float32, device=device)
+    uw_vec = torch.tensor(uncon_weights, dtype=torch.float32, device=device)
+    pair = torch.stack([(sq_vec * w_vec).sum(), (sq_vec * uw_vec).sum()])
+
+    if dist.is_initialized():
+        dist.all_reduce(pair, op=dist.ReduceOp.SUM)
+
+    total_norm = float(pair[0].clamp(min=0.0).sqrt().item())
+    uncon_norm = float(pair[1].clamp(min=0.0).sqrt().item())
+    if max_grad_norm is not None and max_grad_norm > 0.0 and total_norm > max_grad_norm:
+        scale = max_grad_norm / (total_norm + 1e-6)
+        torch._foreach_mul_(g_locals, scale)
+    return GradNormStats(total=total_norm, unconstrained=uncon_norm)
+
+
+@torch.no_grad()
 def clip_grad_norm_distributed(
     params: Iterable[tuple[str, torch.Tensor]],
     max_grad_norm: float | None,
@@ -218,39 +259,9 @@ def clip_grad_norm_distributed(
     ep_size: int = 1,
 ) -> float:
     """Compute global gradient L2 norm across FSDP2/EP/CP and clip in place if enabled."""
-    _ = cp_size
-    world_size = dist.get_world_size() if dist.is_initialized() else 1
-    g_locals: list[torch.Tensor] = []
-    g_fp32s: list[torch.Tensor] = []
-    weights: list[float] = []
-
-    for name, p in params:
-        if p.grad is None:
-            continue
-        g_local = p.grad.to_local() if hasattr(p.grad, "to_local") else p.grad
-        g_locals.append(g_local)
-        g_fp32s.append(g_local if g_local.dtype == torch.float32 else g_local.float())
-        weights.append(
-            _param_shard_weight(name, p, ep_size=ep_size, world_size=world_size)
-        )
-
-    if not g_locals:
-        return 0.0
-
-    device = g_locals[0].device
-    norms = torch._foreach_norm(g_fp32s, 2.0)
-    sq_vec = torch.stack(norms).float().square()
-    w_vec = torch.tensor(weights, dtype=torch.float32, device=device)
-    sq_sum = (sq_vec * w_vec).sum()
-
-    if dist.is_initialized():
-        dist.all_reduce(sq_sum, op=dist.ReduceOp.SUM)
-
-    total_norm = float(sq_sum.sqrt().item())
-    if max_grad_norm is not None and max_grad_norm > 0.0 and total_norm > max_grad_norm:
-        scale = max_grad_norm / (total_norm + 1e-6)
-        torch._foreach_mul_(g_locals, scale)
-    return total_norm
+    return clip_grad_norm_with_stats_distributed(
+        params, max_grad_norm, cp_size=cp_size, ep_size=ep_size
+    ).total
 
 
 def _is_1d_shard0_dtensor(tensor: torch.Tensor) -> bool:
@@ -589,6 +600,82 @@ class MarinHyperballOptimizer(Optimizer):
         self._cp_size = max(1, int(cp_size))
         self._ep_size = max(1, int(ep_size))
         self.last_step_norms: StepNormStats = _ZERO_STEP_NORMS
+        self._hyperball_ref_norms: torch.Tensor | None = None
+        self.capture_hyperball_reference_norms()
+
+    @torch.no_grad()
+    def _compute_constrained_norms(self) -> torch.Tensor | None:
+        by_mesh_2d: dict[int, tuple[Any | None, list[torch.Tensor]]] = {}
+        slices_3d: list[torch.Tensor] = []
+        device: torch.device | None = None
+
+        for group in self.param_groups:
+            if str(group["role"]) == "adam":
+                continue
+            for p in group["params"]:
+                p_local = p.to_local() if hasattr(p, "to_local") else p
+                if device is None:
+                    device = p_local.device
+                if p.ndim == 2:
+                    mesh = getattr(p, "device_mesh", None)
+                    mid = id(mesh) if mesh is not None else 0
+                    if mid not in by_mesh_2d:
+                        by_mesh_2d[mid] = (mesh, [])
+                    by_mesh_2d[mid][1].append(
+                        p_local if p_local.dtype == torch.float32 else p_local.float()
+                    )
+                else:
+                    if p_local.shape[0] == 0:
+                        continue
+                    reduce_dims = tuple(range(1, p_local.ndim))
+                    slices_3d.append(
+                        torch.linalg.vector_norm(
+                            p_local, dim=reduce_dims, dtype=torch.float32
+                        )
+                    )
+
+        parts: list[torch.Tensor] = []
+        for mesh, sub_fp32 in by_mesh_2d.values():
+            sq = torch.stack(torch._foreach_norm(sub_fp32, 2.0)).float().square()
+            _global_sum_mesh(sq, mesh)
+            parts.append(sq.clamp(min=0.0).sqrt())
+        parts.extend(slices_3d)
+        if not parts:
+            return None
+        return torch.cat(parts, dim=0)
+
+    @torch.no_grad()
+    def capture_hyperball_reference_norms(self) -> None:
+        """Snapshot reference sphere norms ``||W_0||_F`` for Hyperball drift tracking."""
+        norms = self._compute_constrained_norms()
+        self._hyperball_ref_norms = (
+            norms.detach().clone() if norms is not None else None
+        )
+
+    @torch.no_grad()
+    def compute_hyperball_max_drift(
+        self, *, reduce_distributed: bool = True
+    ) -> torch.Tensor:
+        """Compute max relative Frobenius deviation ``| ||W||_F / ||W_0||_F - 1 |``."""
+        cur = self._compute_constrained_norms()
+        if cur is None or self._hyperball_ref_norms is None:
+            first_p = (
+                self.param_groups[0]["params"][0]
+                if self.param_groups and self.param_groups[0]["params"]
+                else None
+            )
+            dev = (
+                first_p.to_local().device
+                if (first_p is not None and hasattr(first_p, "to_local"))
+                else (first_p.device if first_p is not None else torch.device("cpu"))
+            )
+            return torch.zeros((), dtype=torch.float32, device=dev)
+        drift = (
+            (cur / self._hyperball_ref_norms.clamp(min=_NORM_FLOOR) - 1.0).abs().max()
+        )
+        if reduce_distributed and dist.is_initialized():
+            dist.all_reduce(drift, op=dist.ReduceOp.MAX)
+        return drift
 
     def initialize_state(self) -> None:
         """Eagerly allocate zero optimizer moments matching DTensor placements for DCP."""

@@ -12,11 +12,17 @@ from marin_dna.models.bimamba_moe.flops import FlopBreakdown
 from marin_dna.models.bimamba_moe.spec import BiMamba2MoeSpec
 from marin_dna.training.checkpoint_config import CheckpointConfig
 from marin_dna.training.lr_schedule import LrScheduleConfig, MergeWindowConfig
+from marin_dna.training.optimizer_config import HyperballOptimizerConfig
+from marin_dna.training.validation_config import (
+    DEFAULT_SOFTMASK_REPEAT_WEIGHT,
+    ValidationConfig,
+)
 
 
 def compute_step_metrics(
     *,
     loss: float,
+    loss_unweighted: float | None = None,
     masked_acc: float,
     masked_fraction: float,
     duration: float,
@@ -26,15 +32,27 @@ def compute_step_metrics(
     flops_per_token: FlopBreakdown,
     lr: float,
     grad_norm: float,
+    grad_norm_unconstrained: float = 0.0,
     weight_norm: float = 0.0,
     update_norm: float = 0.0,
     update_weight_ratio: float = 0.0,
     unconstrained_weight_norm: float = 0.0,
     unconstrained_update_weight_ratio: float = 0.0,
+    hyperball_max_drift: float = 0.0,
+    logits_logsumexp_sq: float = 0.0,
+    logits_max_abs: float = 0.0,
+    final_norm_rms: float = 0.0,
+    embed_rms: float = 0.0,
+    router_rms: float = 0.0,
     moe_max_load_ratio_mean: float,
     moe_max_load_ratio_worst: float,
     moe_dead_experts: int,
     moe_bias_std: float,
+    moe_routing_entropy_norm: float = 0.0,
+    moe_min_layer_expert_grad_ratio: float = 0.0,
+    activations_residual_rms: float = 0.0,
+    mamba_decay_rate_max: float = 0.0,
+    mamba_dt_bias_rms: float = 0.0,
     peak_mem_gb: float,
 ) -> dict[str, float | int]:
     """Compute exact Marin-aligned step telemetry dictionary."""
@@ -43,9 +61,12 @@ def compute_step_metrics(
     tps_per_gpu = tps_global / float(max(1, world_size))
     mfu = flops_per_token.mfu_percent(tps_per_gpu)
     total_flops = float(total_tokens) * float(flops_per_token.train_flops_per_token)
+    unweighted_val = float(loss if loss_unweighted is None else loss_unweighted)
     return {
         "train/loss": float(loss),
         "train/bpb": float(loss) / math.log(2.0),
+        "train/loss_unweighted": unweighted_val,
+        "train/bpb_unweighted": unweighted_val / math.log(2.0),
         "train/masked_acc": float(masked_acc),
         "train/masked_fraction": float(masked_fraction),
         "throughput/duration": float(duration),
@@ -54,8 +75,14 @@ def compute_step_metrics(
         "throughput/mfu": mfu,
         "throughput/total_tokens": int(total_tokens),
         "throughput/total_flops": total_flops,
+        "logits/logsumexp_sq": float(logits_logsumexp_sq),
+        "logits/max_abs": float(logits_max_abs),
+        "norms/final_norm_rms": float(final_norm_rms),
+        "norms/embed_rms": float(embed_rms),
+        "norms/router_rms": float(router_rms),
         "optim/lr": float(lr),
         "optim/grad_norm": float(grad_norm),
+        "optim/grad_norm_unconstrained": float(grad_norm_unconstrained),
         "optim/weight_norm": float(weight_norm),
         "optim/update_norm": float(update_norm),
         "optim/update_weight_ratio": float(update_weight_ratio),
@@ -63,10 +90,16 @@ def compute_step_metrics(
         "optim/unconstrained_update_weight_ratio": float(
             unconstrained_update_weight_ratio
         ),
+        "optim/hyperball_max_drift": float(hyperball_max_drift),
         "moe/max_load_ratio": float(moe_max_load_ratio_mean),
         "moe/max_load_ratio_worst_layer": float(moe_max_load_ratio_worst),
         "moe/dead_experts": int(moe_dead_experts),
         "moe/bias_std": float(moe_bias_std),
+        "moe/routing_entropy_norm": float(moe_routing_entropy_norm),
+        "moe/min_layer_expert_grad_ratio": float(moe_min_layer_expert_grad_ratio),
+        "activations/residual_rms": float(activations_residual_rms),
+        "mamba/decay_rate_max": float(mamba_decay_rate_max),
+        "mamba/dt_bias_rms": float(mamba_dt_bias_rms),
         "system/peak_mem_gb": float(peak_mem_gb),
     }
 
@@ -78,7 +111,7 @@ def build_run_metadata(
     dp: int,
     cp: int,
     ep: int,
-    optimizer_name: str,
+    optimizer: HyperballOptimizerConfig,
     seq_len: int,
     global_batch_tokens: int,
     total_steps: int,
@@ -88,6 +121,10 @@ def build_run_metadata(
     git_sha: str,
     gpu_type: str,
     world_size: int,
+    repeat_weight: float = DEFAULT_SOFTMASK_REPEAT_WEIGHT,
+    validation: ValidationConfig | None = None,
+    seed: int = 42,
+    grad_accum_steps: int = 1,
 ) -> dict[str, Any]:
     """Build static wandb.config / run manifest metadata."""
     return {
@@ -107,9 +144,28 @@ def build_run_metadata(
             "world_size": world_size,
         },
         "train": {
-            "optimizer": optimizer_name,
+            "optimizer": {
+                "kind": optimizer.kind.value,
+                "learning_rate": float(optimizer.learning_rate),
+                "adam_lr": float(optimizer.adam_lr),
+                "beta1": float(optimizer.beta1),
+                "beta2": float(optimizer.beta2),
+                "epsilon": float(optimizer.epsilon),
+                "momentum": float(optimizer.momentum),
+                "nesterov": bool(optimizer.nesterov),
+                "ns_steps": int(optimizer.ns_steps),
+                "muon_epsilon": float(optimizer.muon_epsilon),
+                "max_grad_norm": (
+                    float(optimizer.max_grad_norm)
+                    if optimizer.max_grad_norm is not None
+                    else None
+                ),
+            },
+            "repeat_weight": float(repeat_weight),
             "seq_len": seq_len,
             "global_batch_tokens": global_batch_tokens,
+            "grad_accum_steps": int(grad_accum_steps),
+            "seed": int(seed),
             "total_steps": total_steps,
             "lr_schedule": {
                 "kind": lr_schedule.kind.value,
@@ -134,6 +190,14 @@ def build_run_metadata(
                 for w in merge_windows
             ],
         },
+        "validation": (
+            {
+                "enabled": True,
+                **asdict(validation),
+            }
+            if validation is not None
+            else {"enabled": False}
+        ),
         "checkpoint": {
             "enabled": checkpoint.is_enabled,
             "temporary_root": checkpoint.temporary_root,
