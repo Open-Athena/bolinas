@@ -1,0 +1,645 @@
+{
+  "all_passed": true,
+  "input_prefix": "s3://marin-us-east-02a/MarinDNA/data/opengenome2/phase1-300b-v1",
+  "input_manifest_canonical_sha256": "dac2b49093e6a5fd6710ae5e52e261a4d462cf16bf68e9c687088a64933516e7",
+  "input_manifest_unmodified": true,
+  "output_prefix": "s3://marin-us-east-02a/MarinDNA/data/opengenome2/phase1-300b-8k-v1",
+  "output_manifest_canonical_sha256": "9a11c60730d92329786a003fcb2f42babe7b4542f977f5002d245442dea24553",
+  "totals": {
+    "input_records": 48895795,
+    "input_bp": 299923651217,
+    "input_tokens": 299972547012,
+    "windows": 36617738,
+    "exported_tokens": 299972509696,
+    "remainder_tokens": 37316,
+    "lowercase_input": 33159359205,
+    "lowercase_exported": 33159358447,
+    "lowercase_remainder": 758,
+    "stitch_input": 43184033,
+    "stitch_exported": 43184031,
+    "stitch_remainder": 2,
+    "newline_exported": 48895774,
+    "newline_remainder": 21,
+    "n_input": 28065093,
+    "n_exported": 28065093,
+    "n_remainder": 0,
+    "output_shards": 370,
+    "parquet_bytes": 93871493681
+  },
+  "strata_verified": [
+    "gtdb_v220_imgpr",
+    "metagenomes",
+    "imgvr_untagged",
+    "mrna_splice_promoter",
+    "mrna",
+    "eukaryotic_genic_windows",
+    "organelle",
+    "ncrna",
+    "promoters"
+  ],
+  "per_stratum": {
+    "gtdb_v220_imgpr": {
+      "stratum": "gtdb_v220_imgpr",
+      "all_passed": true,
+      "input_manifest_canonical_sha256": "dac2b49093e6a5fd6710ae5e52e261a4d462cf16bf68e9c687088a64933516e7",
+      "verified_windows": 6557701,
+      "verified_exported_tokens": 53720686592,
+      "remainder_tokens": 2993,
+      "verified_shards": 66,
+      "verified_parquet_bytes": 16325539960,
+      "lowercase_exported": 0,
+      "stitch_exported": 0,
+      "newline_exported": 2612498,
+      "n_exported": 26061564,
+      "input_recheck": {
+        "records": 2612499,
+        "bp": 53718077086,
+        "tokens": 53720689585,
+        "lowercase": 0,
+        "stitch": 0,
+        "n_base": 26061564,
+        "iupac_other": 201351
+      },
+      "uniformity": {
+        "num_shards": 66,
+        "lowercase_rate": {
+          "mean": 0.0,
+          "std": 0.0,
+          "min": 0.0,
+          "max": 0.0,
+          "cv": 0.0,
+          "max_abs_dev": 0.0
+        },
+        "stitch_rate": {
+          "mean": 0.0,
+          "std": 0.0,
+          "min": 0.0,
+          "max": 0.0,
+          "cv": 0.0,
+          "max_abs_dev": 0.0
+        },
+        "newline_rate": {
+          "mean": 4.863113372688864e-05,
+          "std": 2.574185726802365e-07,
+          "min": 4.807869977229267e-05,
+          "max": 4.94043224291717e-05,
+          "cv": 0.005293287508489796,
+          "max_abs_dev": 7.731887022830551e-07
+        },
+        "n_rate": {
+          "mean": 0.00048513081830860584,
+          "std": 2.9188750319827302e-05,
+          "min": 0.00042469436227795393,
+          "max": 0.0005619067500754831,
+          "cv": 0.060166761661510214,
+          "max_abs_dev": 7.677593176687726e-05
+        },
+        "gc_rate": {
+          "mean": 0.5400163540379201,
+          "std": 0.00034383058974657524,
+          "min": 0.5391430421818147,
+          "max": 0.5410074656638935,
+          "cv": 0.0006367040316012936,
+          "max_abs_dev": 0.0009911116259733177
+        }
+      },
+      "duration_seconds": 449.825
+    },
+    "metagenomes": {
+      "stratum": "metagenomes",
+      "all_passed": true,
+      "input_manifest_canonical_sha256": "dac2b49093e6a5fd6710ae5e52e261a4d462cf16bf68e9c687088a64933516e7",
+      "verified_windows": 8743595,
+      "verified_exported_tokens": 71627530240,
+      "remainder_tokens": 5020,
+      "verified_shards": 88,
+      "verified_parquet_bytes": 21878642165,
+      "lowercase_exported": 0,
+      "stitch_exported": 0,
+      "newline_exported": 17859300,
+      "n_exported": 909848,
+      "input_recheck": {
+        "records": 17859306,
+        "bp": 71609675954,
+        "tokens": 71627535260,
+        "lowercase": 0,
+        "stitch": 0,
+        "n_base": 909848,
+        "iupac_other": 77928
+      },
+      "uniformity": {
+        "num_shards": 88,
+        "lowercase_rate": {
+          "mean": 0.0,
+          "std": 0.0,
+          "min": 0.0,
+          "max": 0.0,
+          "cv": 0.0,
+          "max_abs_dev": 0.0
+        },
+        "stitch_rate": {
+          "mean": 0.0,
+          "std": 0.0,
+          "min": 0.0,
+          "max": 0.0,
+          "cv": 0.0,
+          "max_abs_dev": 0.0
+        },
+        "newline_rate": {
+          "mean": 0.00024933569059991026,
+          "std": 6.687257246099826e-07,
+          "min": 0.00024783860850065417,
+          "max": 0.000250886680615313,
+          "cv": 0.0026820296885736875,
+          "max_abs_dev": 1.5509900154027302e-06
+        },
+        "n_rate": {
+          "mean": 1.2702496302063446e-05,
+          "std": 4.4192354863319316e-07,
+          "min": 1.1367920708157206e-05,
+          "max": 1.3951594894826892e-05,
+          "cv": 0.03479029146116778,
+          "max_abs_dev": 1.3345755939062403e-06
+        },
+        "gc_rate": {
+          "mean": 0.5271119473322556,
+          "std": 0.0003314818618803726,
+          "min": 0.5263690411284717,
+          "max": 0.5280115928671935,
+          "cv": 0.0006288642546578989,
+          "max_abs_dev": 0.0008996455349378207
+        }
+      },
+      "duration_seconds": 546.412
+    },
+    "imgvr_untagged": {
+      "stratum": "imgvr_untagged",
+      "all_passed": true,
+      "input_manifest_canonical_sha256": "dac2b49093e6a5fd6710ae5e52e261a4d462cf16bf68e9c687088a64933516e7",
+      "verified_windows": 1092949,
+      "verified_exported_tokens": 8953438208,
+      "remainder_tokens": 4846,
+      "verified_shards": 11,
+      "verified_parquet_bytes": 2734872385,
+      "lowercase_exported": 0,
+      "stitch_exported": 0,
+      "newline_exported": 655306,
+      "n_exported": 378936,
+      "input_recheck": {
+        "records": 655307,
+        "bp": 8952787747,
+        "tokens": 8953443054,
+        "lowercase": 0,
+        "stitch": 0,
+        "n_base": 378936,
+        "iupac_other": 340
+      },
+      "uniformity": {
+        "num_shards": 11,
+        "lowercase_rate": {
+          "mean": 0.0,
+          "std": 0.0,
+          "min": 0.0,
+          "max": 0.0,
+          "cv": 0.0,
+          "max_abs_dev": 0.0
+        },
+        "stitch_rate": {
+          "mean": 0.0,
+          "std": 0.0,
+          "min": 0.0,
+          "max": 0.0,
+          "cv": 0.0,
+          "max_abs_dev": 0.0
+        },
+        "newline_rate": {
+          "mean": 7.31904308463844e-05,
+          "std": 2.9716457487218037e-07,
+          "min": 7.269620729815618e-05,
+          "max": 7.362009818876498e-05,
+          "cv": 0.00406015610832902,
+          "max_abs_dev": 4.942235482282268e-07
+        },
+        "n_rate": {
+          "mean": 4.232295920257944e-05,
+          "std": 1.1518589663590729e-06,
+          "min": 4.018433942823498e-05,
+          "max": 4.4351677062470436e-05,
+          "cv": 0.02721593641044058,
+          "max_abs_dev": 2.1386197743444545e-06
+        },
+        "gc_rate": {
+          "mean": 0.4542050428979266,
+          "std": 0.0002901579038219139,
+          "min": 0.45363158074169074,
+          "max": 0.4547496385981352,
+          "cv": 0.0006388258086494231,
+          "max_abs_dev": 0.0005734621562358821
+        }
+      },
+      "duration_seconds": 75.349
+    },
+    "mrna_splice_promoter": {
+      "stratum": "mrna_splice_promoter",
+      "all_passed": true,
+      "input_manifest_canonical_sha256": "dac2b49093e6a5fd6710ae5e52e261a4d462cf16bf68e9c687088a64933516e7",
+      "verified_windows": 3278848,
+      "verified_exported_tokens": 26860322816,
+      "remainder_tokens": 4460,
+      "verified_shards": 33,
+      "verified_parquet_bytes": 8225285485,
+      "lowercase_exported": 0,
+      "stitch_exported": 37912294,
+      "newline_exported": 7741922,
+      "n_exported": 91877,
+      "input_recheck": {
+        "records": 7741923,
+        "bp": 26852585353,
+        "tokens": 26860327276,
+        "lowercase": 0,
+        "stitch": 37912296,
+        "n_base": 91877,
+        "iupac_other": 234256
+      },
+      "uniformity": {
+        "num_shards": 33,
+        "lowercase_rate": {
+          "mean": 0.0,
+          "std": 0.0,
+          "min": 0.0,
+          "max": 0.0,
+          "cv": 0.0,
+          "max_abs_dev": 0.0
+        },
+        "stitch_rate": {
+          "mean": 0.0014114608293386316,
+          "std": 2.9956287322687972e-06,
+          "min": 0.0014051624734236613,
+          "max": 0.0014185661279060991,
+          "cv": 0.0021223605147246342,
+          "max_abs_dev": 7.105298567467496e-06
+        },
+        "newline_rate": {
+          "mean": 0.00028822892733190687,
+          "std": 4.327560001430176e-07,
+          "min": 0.00028712446178982994,
+          "max": 0.00028932605196696357,
+          "cv": 0.0015014315327367615,
+          "max_abs_dev": 1.1044655420769291e-06
+        },
+        "n_rate": {
+          "mean": 3.4205474460190295e-06,
+          "std": 9.866656377400351e-08,
+          "min": 3.2778139467592593e-06,
+          "max": 3.6709550498188407e-06,
+          "cv": 0.02884525513272316,
+          "max_abs_dev": 2.504076037998112e-07
+        },
+        "gc_rate": {
+          "mean": 0.4408157234077638,
+          "std": 0.00018358050799263426,
+          "min": 0.4404199387633136,
+          "max": 0.44130334289562156,
+          "cv": 0.000416456351813972,
+          "max_abs_dev": 0.0004876194878577489
+        }
+      },
+      "duration_seconds": 219.011
+    },
+    "mrna": {
+      "stratum": "mrna",
+      "all_passed": true,
+      "input_manifest_canonical_sha256": "dac2b49093e6a5fd6710ae5e52e261a4d462cf16bf68e9c687088a64933516e7",
+      "verified_windows": 3278848,
+      "verified_exported_tokens": 26860322816,
+      "remainder_tokens": 5785,
+      "verified_shards": 33,
+      "verified_parquet_bytes": 8182332955,
+      "lowercase_exported": 0,
+      "stitch_exported": 0,
+      "newline_exported": 12204547,
+      "n_exported": 47467,
+      "input_recheck": {
+        "records": 12204550,
+        "bp": 26848124051,
+        "tokens": 26860328601,
+        "lowercase": 0,
+        "stitch": 0,
+        "n_base": 47467,
+        "iupac_other": 310378
+      },
+      "uniformity": {
+        "num_shards": 33,
+        "lowercase_rate": {
+          "mean": 0.0,
+          "std": 0.0,
+          "min": 0.0,
+          "max": 0.0,
+          "cv": 0.0,
+          "max_abs_dev": 0.0
+        },
+        "stitch_rate": {
+          "mean": 0.0,
+          "std": 0.0,
+          "min": 0.0,
+          "max": 0.0,
+          "cv": 0.0,
+          "max_abs_dev": 0.0
+        },
+        "newline_rate": {
+          "mean": 0.000454370824613888,
+          "std": 6.518863221168531e-07,
+          "min": 0.000452964893285779,
+          "max": 0.0004556493098801077,
+          "cv": 0.0014347011005180809,
+          "max_abs_dev": 1.4059313281090382e-06
+        },
+        "n_rate": {
+          "mean": 1.7671793835590943e-06,
+          "std": 7.640826904674505e-08,
+          "min": 1.6499640669031804e-06,
+          "max": 1.9399056304096215e-06,
+          "cv": 0.043237415373678145,
+          "max_abs_dev": 1.7272624685052714e-07
+        },
+        "gc_rate": {
+          "mean": 0.4641525717838647,
+          "std": 0.000181258581075295,
+          "min": 0.4637198983149028,
+          "max": 0.46443968746917313,
+          "cv": 0.0003905150851123563,
+          "max_abs_dev": 0.0004326734689619194
+        }
+      },
+      "duration_seconds": 221.637
+    },
+    "eukaryotic_genic_windows": {
+      "stratum": "eukaryotic_genic_windows",
+      "all_passed": true,
+      "input_manifest_canonical_sha256": "dac2b49093e6a5fd6710ae5e52e261a4d462cf16bf68e9c687088a64933516e7",
+      "verified_windows": 12747713,
+      "verified_exported_tokens": 104429264896,
+      "remainder_tokens": 3637,
+      "verified_shards": 128,
+      "verified_parquet_bytes": 34468706882,
+      "lowercase_exported": 33159358447,
+      "stitch_exported": 5271737,
+      "newline_exported": 408902,
+      "n_exported": 314894,
+      "input_recheck": {
+        "records": 408903,
+        "bp": 104428859630,
+        "tokens": 104429268533,
+        "lowercase": 33159359205,
+        "stitch": 5271737,
+        "n_base": 314894,
+        "iupac_other": 1099126
+      },
+      "uniformity": {
+        "num_shards": 128,
+        "lowercase_rate": {
+          "mean": 0.3175293636172166,
+          "std": 0.0004654706236194836,
+          "min": 0.3164615942125905,
+          "max": 0.31867131176449914,
+          "cv": 0.001465913634937432,
+          "max_abs_dev": 0.0011419481472825233
+        },
+        "stitch_rate": {
+          "mean": 5.048141340360624e-05,
+          "std": 2.3408508492506573e-07,
+          "min": 4.977829073871395e-05,
+          "max": 5.0997866216036426e-05,
+          "cv": 0.0046370548909461275,
+          "max_abs_dev": 7.031226648922918e-07
+        },
+        "newline_rate": {
+          "mean": 3.915588021958836e-06,
+          "std": 8.335093655941674e-08,
+          "min": 3.653823615978191e-06,
+          "max": 4.106108390985219e-06,
+          "cv": 0.02128695258336169,
+          "max_abs_dev": 2.617644059806449e-07
+        },
+        "n_rate": {
+          "mean": 3.015380684352846e-06,
+          "std": 1.2179878033033288e-07,
+          "min": 2.719837170028717e-06,
+          "max": 3.3829430325728976e-06,
+          "cv": 0.040392505318602265,
+          "max_abs_dev": 3.675623482200514e-07
+        },
+        "gc_rate": {
+          "mean": 0.41196335306622317,
+          "std": 0.0002280767616637233,
+          "min": 0.4114624759972108,
+          "max": 0.4126159068441385,
+          "cv": 0.0005536336180540309,
+          "max_abs_dev": 0.0006525537779153434
+        }
+      },
+      "duration_seconds": 834.839
+    },
+    "organelle": {
+      "stratum": "organelle",
+      "all_passed": true,
+      "input_manifest_canonical_sha256": "dac2b49093e6a5fd6710ae5e52e261a4d462cf16bf68e9c687088a64933516e7",
+      "verified_windows": 182164,
+      "verified_exported_tokens": 1492287488,
+      "remainder_tokens": 5336,
+      "verified_shards": 2,
+      "verified_parquet_bytes": 382310077,
+      "lowercase_exported": 0,
+      "stitch_exported": 0,
+      "newline_exported": 17158,
+      "n_exported": 3866,
+      "input_recheck": {
+        "records": 17159,
+        "bp": 1492275665,
+        "tokens": 1492292824,
+        "lowercase": 0,
+        "stitch": 0,
+        "n_base": 3866,
+        "iupac_other": 4845
+      },
+      "uniformity": {
+        "num_shards": 2,
+        "lowercase_rate": {
+          "mean": 0.0,
+          "std": 0.0,
+          "min": 0.0,
+          "max": 0.0,
+          "cv": 0.0,
+          "max_abs_dev": 0.0
+        },
+        "stitch_rate": {
+          "mean": 0.0,
+          "std": 0.0,
+          "min": 0.0,
+          "max": 0.0,
+          "cv": 0.0,
+          "max_abs_dev": 0.0
+        },
+        "newline_rate": {
+          "mean": 1.1497784534128588e-05,
+          "std": 1.3670288174392328e-07,
+          "min": 1.1361081652384664e-05,
+          "max": 1.163448741587251e-05,
+          "cv": 0.011889497610444126,
+          "max_abs_dev": 1.3670288174392412e-07
+        },
+        "n_rate": {
+          "mean": 2.590653631480424e-06,
+          "std": 2.184565659241123e-07,
+          "min": 2.372197065556312e-06,
+          "max": 2.8091101974045365e-06,
+          "cv": 0.08432488360062079,
+          "max_abs_dev": 2.1845656592411251e-07
+        },
+        "gc_rate": {
+          "mean": 0.3730465462225828,
+          "std": 0.00019634297901835462,
+          "min": 0.37285020324356444,
+          "max": 0.37324288920160115,
+          "cv": 0.0005263230044789214,
+          "max_abs_dev": 0.00019634297901838238
+        }
+      },
+      "duration_seconds": 28.089
+    },
+    "ncrna": {
+      "stratum": "ncrna",
+      "all_passed": true,
+      "input_manifest_canonical_sha256": "dac2b49093e6a5fd6710ae5e52e261a4d462cf16bf68e9c687088a64933516e7",
+      "verified_windows": 728634,
+      "verified_exported_tokens": 5968969728,
+      "remainder_tokens": 2033,
+      "verified_shards": 8,
+      "verified_parquet_bytes": 1655528095,
+      "lowercase_exported": 0,
+      "stitch_exported": 0,
+      "newline_exported": 7296829,
+      "n_exported": 256550,
+      "input_recheck": {
+        "records": 7296830,
+        "bp": 5961674931,
+        "tokens": 5968971761,
+        "lowercase": 0,
+        "stitch": 0,
+        "n_base": 256550,
+        "iupac_other": 184702
+      },
+      "uniformity": {
+        "num_shards": 8,
+        "lowercase_rate": {
+          "mean": 0.0,
+          "std": 0.0,
+          "min": 0.0,
+          "max": 0.0,
+          "cv": 0.0,
+          "max_abs_dev": 0.0
+        },
+        "stitch_rate": {
+          "mean": 0.0,
+          "std": 0.0,
+          "min": 0.0,
+          "max": 0.0,
+          "cv": 0.0,
+          "max_abs_dev": 0.0
+        },
+        "newline_rate": {
+          "mean": 0.001222460362441339,
+          "std": 1.9399694329489244e-06,
+          "min": 0.0012200598031949935,
+          "max": 0.0012251795725598375,
+          "cv": 0.001586938515597078,
+          "max_abs_dev": 2.7192101184985405e-06
+        },
+        "n_rate": {
+          "mean": 4.298061998360918e-05,
+          "std": 5.60989967854353e-07,
+          "min": 4.201695538949275e-05,
+          "max": 4.405548135910738e-05,
+          "cv": 0.013052160905735856,
+          "max_abs_dev": 1.074861375498195e-06
+        },
+        "gc_rate": {
+          "mean": 0.4637354970834724,
+          "std": 0.00011864348096310179,
+          "min": 0.46357804947810755,
+          "max": 0.46397642853781634,
+          "cv": 0.00025584300039413623,
+          "max_abs_dev": 0.00024093145434395113
+        }
+      },
+      "duration_seconds": 62.773
+    },
+    "promoters": {
+      "stratum": "promoters",
+      "all_passed": true,
+      "input_manifest_canonical_sha256": "dac2b49093e6a5fd6710ae5e52e261a4d462cf16bf68e9c687088a64933516e7",
+      "verified_windows": 7286,
+      "verified_exported_tokens": 59686912,
+      "remainder_tokens": 3206,
+      "verified_shards": 1,
+      "verified_parquet_bytes": 18275677,
+      "lowercase_exported": 0,
+      "stitch_exported": 0,
+      "newline_exported": 99312,
+      "n_exported": 91,
+      "input_recheck": {
+        "records": 99318,
+        "bp": 59590800,
+        "tokens": 59690118,
+        "lowercase": 0,
+        "stitch": 0,
+        "n_base": 91,
+        "iupac_other": 0
+      },
+      "uniformity": {
+        "num_shards": 1,
+        "lowercase_rate": {
+          "mean": 0.0,
+          "std": 0.0,
+          "min": 0.0,
+          "max": 0.0,
+          "cv": 0.0,
+          "max_abs_dev": 0.0
+        },
+        "stitch_rate": {
+          "mean": 0.0,
+          "std": 0.0,
+          "min": 0.0,
+          "max": 0.0,
+          "cv": 0.0,
+          "max_abs_dev": 0.0
+        },
+        "newline_rate": {
+          "mean": 0.00166388236000549,
+          "std": 0.0,
+          "min": 0.00166388236000549,
+          "max": 0.00166388236000549,
+          "cv": 0.0,
+          "max_abs_dev": 0.0
+        },
+        "n_rate": {
+          "mean": 1.5246223493686523e-06,
+          "std": 0.0,
+          "min": 1.5246223493686523e-06,
+          "max": 1.5246223493686523e-06,
+          "cv": 0.0,
+          "max_abs_dev": 0.0
+        },
+        "gc_rate": {
+          "mean": 0.4642077419279265,
+          "std": 0.0,
+          "min": 0.4642077419279265,
+          "max": 0.4642077419279265,
+          "cv": 0.0,
+          "max_abs_dev": 0.0
+        }
+      },
+      "duration_seconds": 2.422
+    }
+  }
+}

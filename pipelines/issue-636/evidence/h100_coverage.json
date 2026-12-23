@@ -1,0 +1,41 @@
+{
+  "all_passed": true,
+  "data_prefix": "s3://marin-us-east-02a/MarinDNA/data/opengenome2/phase1-300b-8k-v1",
+  "manifest_canonical_sha256": "9a11c60730d92329786a003fcb2f42babe7b4542f977f5002d245442dea24553",
+  "total_windows": 36617738,
+  "total_shards": 370,
+  "published_share_max_abs_diff_vs_val": 3.118218205866441e-08,
+  "full_epoch_simultaneous_exact": true,
+  "full_epoch_counts": {
+    "eukaryotic_genic_windows": 12747713,
+    "gtdb_v220_imgpr": 6557701,
+    "imgvr_untagged": 1092949,
+    "metagenomes": 8743595,
+    "mrna": 3278848,
+    "mrna_splice_promoter": 3278848,
+    "ncrna": 728634,
+    "organelle": 182164,
+    "promoters": 7286
+  },
+  "published_100k_max_window_discrepancy": 0.4747484402231521,
+  "published_100k_counts": {
+    "eukaryotic_genic_windows": 34813,
+    "gtdb_v220_imgpr": 17909,
+    "imgvr_untagged": 2985,
+    "metagenomes": 23878,
+    "mrna": 8954,
+    "mrna_splice_promoter": 8954,
+    "ncrna": 1990,
+    "organelle": 497,
+    "promoters": 20
+  },
+  "promoters_full_2epoch_exact": true,
+  "promoters_windows": 7286,
+  "organelle_full_2epoch_exact": true,
+  "organelle_windows": 182164,
+  "eos_tokens_in_9stratum_step0": 32,
+  "eos_never_masked": true,
+  "promoters_epoch_wrap_fresh_mask": true,
+  "ncrna_shards_checked": 8,
+  "duration_seconds": 32.281
+}

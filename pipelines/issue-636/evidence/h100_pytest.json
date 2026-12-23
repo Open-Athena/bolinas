@@ -1,0 +1,13 @@
+{
+  "command": "uv run --project pipelines/issue-636/gpu_verify --locked --no-sync pytest -q tests/models tests/training tests/backends",
+  "target_cluster": "cw-rno2a",
+  "gpu": "8x H100",
+  "started_at_utc": "2026-12-23T17:20:37Z",
+  "exit_code": 0,
+  "passed": 88,
+  "failed": 0,
+  "skipped": 0,
+  "warnings": 20,
+  "duration_seconds": 255.362,
+  "summary_line": "88 passed, 20 warnings in 252.40s (0:04:12)"
+}

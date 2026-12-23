@@ -1,0 +1,19 @@
+{
+  "all_passed": true,
+  "data_prefix": "s3://marin-us-east-02a/MarinDNA/data/opengenome2/phase1-300b-8k-v1",
+  "manifest_canonical_sha256": "9a11c60730d92329786a003fcb2f42babe7b4542f977f5002d245442dea24553",
+  "world_size_dp1_vs_dp8_exact": true,
+  "world_size_dp1_vs_dp2cp4_exact": true,
+  "fingerprints_compared_world_size": 32,
+  "resume_loaded_step": 4,
+  "resume_checkpoint_root": "s3://marin-us-east-08a/tmp/ttl=1d/pr637-h100-v3/resume_ckpt",
+  "resume_fingerprints_exact": true,
+  "fingerprints_compared_resume": 32,
+  "resume_step_loss_max_abs_diff": 0.00015898913517564672,
+  "resume_step_loss_diffs": [
+    0.00010208537002842633,
+    8.202698364812022e-05,
+    0.00015898913517564672,
+    0.00010283820454448644
+  ]
+}

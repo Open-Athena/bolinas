@@ -1,0 +1,376 @@
+{
+  "all_passed": true,
+  "data_prefix": "s3://marin-us-east-02a/MarinDNA/data/opengenome2/phase1-300b-8k-v1",
+  "manifest_canonical_sha256": "9a11c60730d92329786a003fcb2f42babe7b4542f977f5002d245442dea24553",
+  "published_8h100": {
+    "tag": "mix_published_8h100",
+    "mixture": "published",
+    "steps": 45,
+    "touched_strata": [
+      "eukaryotic_genic_windows",
+      "gtdb_v220_imgpr",
+      "imgvr_untagged",
+      "metagenomes",
+      "mrna",
+      "mrna_splice_promoter",
+      "ncrna"
+    ],
+    "stratum_window_counts": {
+      "eukaryotic_genic_windows": 125,
+      "gtdb_v220_imgpr": 65,
+      "imgvr_untagged": 11,
+      "metagenomes": 86,
+      "mrna": 32,
+      "mrna_splice_promoter": 32,
+      "ncrna": 7,
+      "organelle": 2
+    },
+    "train_loss_last": 1.3076287131025643,
+    "val_loss": 1.3086605805074365,
+    "val_loss_macro": 1.2961717417062026,
+    "tps_per_gpu_last": 52295.47515442434,
+    "mfu_last": 8.546637951389167,
+    "profile_summary": {
+      "steps_measured": 40,
+      "skip_warmup": 5,
+      "data_io_h2d_ms": {
+        "median": 0.6408495028153993,
+        "p95": 0.6592083947907668,
+        "max": 0.6936790014151484,
+        "mean": 0.6425923502320074
+      },
+      "total_bucketed_ms": {
+        "median": 147.6907750002283,
+        "p95": 156.79720359985367,
+        "max": 162.22902899608016,
+        "mean": 148.8390515496576
+      },
+      "io_fraction_of_step_median": 0.004339130205081588,
+      "peak_mem_gb": 18.610639572143555
+    }
+  },
+  "uniform_8h100": {
+    "tag": "mix_uniform_8h100",
+    "mixture": "uniform",
+    "steps": 45,
+    "touched_strata": [
+      "eukaryotic_genic_windows",
+      "gtdb_v220_imgpr",
+      "imgvr_untagged",
+      "metagenomes",
+      "mrna",
+      "mrna_splice_promoter",
+      "ncrna",
+      "organelle",
+      "promoters"
+    ],
+    "stratum_window_counts": {
+      "eukaryotic_genic_windows": 40,
+      "gtdb_v220_imgpr": 40,
+      "imgvr_untagged": 40,
+      "metagenomes": 40,
+      "mrna": 40,
+      "mrna_splice_promoter": 40,
+      "ncrna": 40,
+      "organelle": 40,
+      "promoters": 40
+    },
+    "train_loss_last": 1.3009706368976799,
+    "val_loss": 1.327178025682317,
+    "val_loss_macro": 1.3026908415933272,
+    "tps_per_gpu_last": 53425.03204453517,
+    "mfu_last": 8.73124118439866,
+    "profile_summary": {
+      "steps_measured": 40,
+      "skip_warmup": 5,
+      "data_io_h2d_ms": {
+        "median": 0.6386524983099662,
+        "p95": 0.658052949802368,
+        "max": 0.7454099977621809,
+        "mean": 0.6415530491722166
+      },
+      "total_bucketed_ms": {
+        "median": 143.48183000038262,
+        "p95": 153.37862749947817,
+        "max": 155.85499800363323,
+        "mean": 144.86657079960423
+      },
+      "io_fraction_of_step_median": 0.0044511036575729706,
+      "peak_mem_gb": 19.07174301147461
+    }
+  },
+  "concurrent_8x1h100": {
+    "num_processes": 8,
+    "steps_per_process": 30,
+    "wall_seconds": 58.988,
+    "median_data_io_h2d_ms_mean": 0.2750386247498682,
+    "max_data_io_h2d_ms_worst_gpu": 0.38046100235078484,
+    "median_step_ms_mean": 53.27681662492978,
+    "workers": [
+      {
+        "gpu": 0,
+        "steps": 30,
+        "touched_strata": [
+          "eukaryotic_genic_windows",
+          "gtdb_v220_imgpr",
+          "imgvr_untagged",
+          "metagenomes",
+          "mrna",
+          "mrna_splice_promoter",
+          "ncrna"
+        ],
+        "tps_per_gpu_last": 143764.52102371497,
+        "mfu_last": 3.478883008745602,
+        "profile_summary": {
+          "steps_measured": 25,
+          "skip_warmup": 5,
+          "data_io_h2d_ms": {
+            "median": 0.273616002232302,
+            "p95": 0.3155877973767929,
+            "max": 0.3397330001462251,
+            "mean": 0.27936315978877246
+          },
+          "total_bucketed_ms": {
+            "median": 52.70649500016589,
+            "p95": 54.69882320321631,
+            "max": 56.982069996593054,
+            "mean": 53.07325052068336
+          },
+          "io_fraction_of_step_median": 0.005191314699098106,
+          "peak_mem_gb": 5.199542999267578
+        }
+      },
+      {
+        "gpu": 1,
+        "steps": 30,
+        "touched_strata": [
+          "eukaryotic_genic_windows",
+          "gtdb_v220_imgpr",
+          "imgvr_untagged",
+          "metagenomes",
+          "mrna",
+          "mrna_splice_promoter",
+          "ncrna"
+        ],
+        "tps_per_gpu_last": 135407.44748797084,
+        "mfu_last": 3.2766545248379355,
+        "profile_summary": {
+          "steps_measured": 25,
+          "skip_warmup": 5,
+          "data_io_h2d_ms": {
+            "median": 0.278120998700615,
+            "p95": 0.3419350032345391,
+            "max": 0.3787609966821037,
+            "mean": 0.2865340793505311
+          },
+          "total_bucketed_ms": {
+            "median": 54.92941500415327,
+            "p95": 59.3130047986051,
+            "max": 60.498888000438455,
+            "mean": 55.512695639627054
+          },
+          "io_fraction_of_step_median": 0.00506324341301625,
+          "peak_mem_gb": 5.199542999267578
+        }
+      },
+      {
+        "gpu": 2,
+        "steps": 30,
+        "touched_strata": [
+          "eukaryotic_genic_windows",
+          "gtdb_v220_imgpr",
+          "imgvr_untagged",
+          "metagenomes",
+          "mrna",
+          "mrna_splice_promoter",
+          "ncrna"
+        ],
+        "tps_per_gpu_last": 139681.82213701555,
+        "mfu_last": 3.380087897923925,
+        "profile_summary": {
+          "steps_measured": 25,
+          "skip_warmup": 5,
+          "data_io_h2d_ms": {
+            "median": 0.27150599635206163,
+            "p95": 0.31026500219013536,
+            "max": 0.36330599687062204,
+            "mean": 0.27849288104334846
+          },
+          "total_bucketed_ms": {
+            "median": 53.51636999694165,
+            "p95": 55.442024605872575,
+            "max": 58.64757399831433,
+            "mean": 53.90150068094954
+          },
+          "io_fraction_of_step_median": 0.005073326093820968,
+          "peak_mem_gb": 5.199542999267578
+        }
+      },
+      {
+        "gpu": 3,
+        "steps": 30,
+        "touched_strata": [
+          "eukaryotic_genic_windows",
+          "gtdb_v220_imgpr",
+          "imgvr_untagged",
+          "metagenomes",
+          "mrna",
+          "mrna_splice_promoter",
+          "ncrna"
+        ],
+        "tps_per_gpu_last": 142183.37356384468,
+        "mfu_last": 3.440621642218623,
+        "profile_summary": {
+          "steps_measured": 25,
+          "skip_warmup": 5,
+          "data_io_h2d_ms": {
+            "median": 0.27480899734655395,
+            "p95": 0.31370240176329384,
+            "max": 0.35375500010559335,
+            "mean": 0.28160676069092005
+          },
+          "total_bucketed_ms": {
+            "median": 53.095116003532894,
+            "p95": 55.263170797843486,
+            "max": 57.615738005551975,
+            "mean": 53.47093780146679
+          },
+          "io_fraction_of_step_median": 0.00517578673956129,
+          "peak_mem_gb": 5.199542999267578
+        }
+      },
+      {
+        "gpu": 4,
+        "steps": 30,
+        "touched_strata": [
+          "eukaryotic_genic_windows",
+          "gtdb_v220_imgpr",
+          "imgvr_untagged",
+          "metagenomes",
+          "mrna",
+          "mrna_splice_promoter",
+          "ncrna"
+        ],
+        "tps_per_gpu_last": 141969.48449299284,
+        "mfu_last": 3.4354458516338227,
+        "profile_summary": {
+          "steps_measured": 25,
+          "skip_warmup": 5,
+          "data_io_h2d_ms": {
+            "median": 0.31040600151754916,
+            "p95": 0.34363020240562037,
+            "max": 0.35713699617190287,
+            "mean": 0.31435971934115514
+          },
+          "total_bucketed_ms": {
+            "median": 53.893600997980684,
+            "p95": 56.92406080343061,
+            "max": 57.702541002072394,
+            "mean": 54.27280943986261
+          },
+          "io_fraction_of_step_median": 0.005759607741356523,
+          "peak_mem_gb": 5.199542999267578
+        }
+      },
+      {
+        "gpu": 5,
+        "steps": 30,
+        "touched_strata": [
+          "eukaryotic_genic_windows",
+          "gtdb_v220_imgpr",
+          "imgvr_untagged",
+          "metagenomes",
+          "mrna",
+          "mrna_splice_promoter",
+          "ncrna"
+        ],
+        "tps_per_gpu_last": 143321.51066205467,
+        "mfu_last": 3.4681628309930947,
+        "profile_summary": {
+          "steps_measured": 25,
+          "skip_warmup": 5,
+          "data_io_h2d_ms": {
+            "median": 0.26063399855047464,
+            "p95": 0.30383959965547536,
+            "max": 0.3457669954514131,
+            "mean": 0.26529431983362883
+          },
+          "total_bucketed_ms": {
+            "median": 52.22884300019359,
+            "p95": 58.0073917953996,
+            "max": 66.82770599582,
+            "mean": 53.37022231979063
+          },
+          "io_fraction_of_step_median": 0.004990231136261406,
+          "peak_mem_gb": 5.199542999267578
+        }
+      },
+      {
+        "gpu": 6,
+        "steps": 30,
+        "touched_strata": [
+          "eukaryotic_genic_windows",
+          "gtdb_v220_imgpr",
+          "imgvr_untagged",
+          "metagenomes",
+          "mrna",
+          "mrna_splice_promoter",
+          "ncrna"
+        ],
+        "tps_per_gpu_last": 143139.16775803393,
+        "mfu_last": 3.463750409722214,
+        "profile_summary": {
+          "steps_measured": 25,
+          "skip_warmup": 5,
+          "data_io_h2d_ms": {
+            "median": 0.2622360043460503,
+            "p95": 0.2928802001406438,
+            "max": 0.31404499895870686,
+            "mean": 0.2643374403123744
+          },
+          "total_bucketed_ms": {
+            "median": 51.84277599619236,
+            "p95": 56.30529679910977,
+            "max": 57.99772900354583,
+            "mean": 52.35629151953617
+          },
+          "io_fraction_of_step_median": 0.005058294030499263,
+          "peak_mem_gb": 5.199542999267578
+        }
+      },
+      {
+        "gpu": 7,
+        "steps": 30,
+        "touched_strata": [
+          "eukaryotic_genic_windows",
+          "gtdb_v220_imgpr",
+          "imgvr_untagged",
+          "metagenomes",
+          "mrna",
+          "mrna_splice_promoter",
+          "ncrna"
+        ],
+        "tps_per_gpu_last": 142737.26337555936,
+        "mfu_last": 3.4540249342198086,
+        "profile_summary": {
+          "steps_measured": 25,
+          "skip_warmup": 5,
+          "data_io_h2d_ms": {
+            "median": 0.2689809989533387,
+            "p95": 0.3698362052091396,
+            "max": 0.38046100235078484,
+            "mean": 0.28253959957510233
+          },
+          "total_bucketed_ms": {
+            "median": 54.0019170002779,
+            "p95": 57.829787403170485,
+            "max": 61.29614299425157,
+            "mean": 54.84997119900072
+          },
+          "io_fraction_of_step_median": 0.004980952786397463,
+          "peak_mem_gb": 5.199542999267578
+        }
+      }
+    ]
+  }
+}
