@@ -103,7 +103,8 @@ def plot_fig1_stage1_bo_landscape(
     x_np = np.asarray(X_obs, dtype=np.float64)
     y_np = np.asarray(Y_raw, dtype=np.float64)
     f_np = np.asarray(is_fail, dtype=bool)
-    fit = fit_decoupled_gps(x_np, y_np, f_np)
+    cap_margin = float(stage1_analysis["optimum"].get("cap_margin", 0.025))
+    fit = fit_decoupled_gps(x_np, y_np, f_np, cap_margin=cap_margin)
     u_opt = np.asarray(stage1_analysis["optimum"]["gp_optimum_u"], dtype=np.float64)
 
     fig, axes = plt.subplots(2, 4, figsize=(15.5, 7.2))

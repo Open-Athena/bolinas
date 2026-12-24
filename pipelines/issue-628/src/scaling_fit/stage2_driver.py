@@ -100,8 +100,13 @@ def analyze_stage2_ledger(
     *,
     stage1_analysis: dict[str, Any],
     stage2_ledger_db: Path,
+    bus: BusClient | None = None,
 ) -> dict[str, Any]:
-    """Fit local log(lr) quadratics per (GBS, horizon) and all 4 candidate LR rules."""
+    """Fit local log(lr) quadratics per (GBS, horizon) and all 4 candidate LR rules.
+
+    Merges `val_wsm` across resumed attempts AND mirrored `bus/milestones/<trial_id>/*.json`
+    so preempted+resumed runs never lose earlier WSM horizons.
+    """
     conn = sqlite3.connect(str(stage2_ledger_db))
     conn.row_factory = sqlite3.Row
     try:
@@ -109,7 +114,8 @@ def analyze_stage2_ledger(
     finally:
         conn.close()
 
-    # Keep latest completed attempt per logical (gbs, lr_idx) key.
+    # Merge val_wsm horizons across all attempts for the same logical (gbs, lr_idx) cell.
+    merged_val_wsm_by_cell: dict[tuple[int, int], dict[str, Any]] = {}
     latest_by_cell: dict[tuple[int, int], dict[str, Any]] = {}
     all_runs_summary: list[dict[str, Any]] = []
     for r in rows:
@@ -118,8 +124,22 @@ def analyze_stage2_ledger(
         tags = spec.get("tags") or {}
         gbs = int(tags.get("gbs", spec["global_batch_size"]))
         lr_idx = int(tags.get("lr_idx", -1))
+        tid = str(r["trial_id"])
+
+        val_wsm: dict[str, Any] = dict(res.get("val_wsm") or {})
+        if bus is not None:
+            for m_rel in bus.list_files(f"milestones/{tid}", suffix=".json"):
+                m_data = bus.read_json(m_rel)
+                if m_data is not None:
+                    h_key = str(m_data.get("horizon", Path(m_rel).stem))
+                    val_wsm.setdefault(h_key, m_data)
+
+        if lr_idx >= 0:
+            cell_ms = merged_val_wsm_by_cell.setdefault((gbs, lr_idx), {})
+            cell_ms.update(val_wsm)
+
         entry = {
-            "trial_id": r["trial_id"],
+            "trial_id": tid,
             "attempt": int(r["attempt"]),
             "status": str(r["status"]),
             "reason": str(r["reason"] or ""),
@@ -129,14 +149,16 @@ def analyze_stage2_ledger(
             "muonh_lr": float(spec["muonh_lr"]),
             "beta2": float(spec["beta2"]),
             "epsilon": float(spec["epsilon"]),
-            "val_wsm": res.get("val_wsm", {}),
+            "val_wsm": val_wsm,
             "tripwire_summary": res.get("tripwire_summary", {}),
             "wall_seconds": res.get("wall_seconds"),
             "wandb_run_id": res.get("wandb_run_id"),
         }
         all_runs_summary.append(entry)
         if entry["status"] == "completed" and lr_idx >= 0:
-            latest_by_cell[(gbs, lr_idx)] = entry
+            merged_entry = dict(entry)
+            merged_entry["val_wsm"] = dict(merged_val_wsm_by_cell[(gbs, lr_idx)])
+            latest_by_cell[(gbs, lr_idx)] = merged_entry
 
     bowls_by_gbs_horizon: dict[str, Any] = {}
     stage2_optima: list[dict[str, Any]] = []
@@ -452,6 +474,8 @@ def main() -> None:
     p_ana = sub.add_parser("analyze")
     p_ana.add_argument("--stage1-analysis", required=True, type=Path)
     p_ana.add_argument("--ledger-db", required=True, type=Path)
+    p_ana.add_argument("--bus-root", default=None)
+    p_ana.add_argument("--iris-bin", default="iris")
     p_ana.add_argument("--out-json", required=True, type=Path)
 
     args = parser.parse_args()
@@ -468,7 +492,17 @@ def main() -> None:
             )
         )
     s1 = json.loads(args.stage1_analysis.read_text(encoding="utf-8"))
-    out = analyze_stage2_ledger(stage1_analysis=s1, stage2_ledger_db=args.ledger_db)
+    s3_sess = (
+        CoreWeaveS3Session(iris_bin=args.iris_bin)
+        if args.bus_root and args.bus_root.startswith("s3://")
+        else None
+    )
+    bus = BusClient(args.bus_root, s3_session=s3_sess) if args.bus_root else None
+    try:
+        out = analyze_stage2_ledger(stage1_analysis=s1, stage2_ledger_db=args.ledger_db, bus=bus)
+    finally:
+        if s3_sess is not None:
+            s3_sess.close()
     args.out_json.parent.mkdir(parents=True, exist_ok=True)
     args.out_json.write_text(json.dumps(out, indent=2) + "\n", encoding="utf-8")
     print(json.dumps(out["rule_fits"]["stage2_fit_scores"], indent=2))

@@ -221,10 +221,19 @@ class BusClient:
             if not src.is_file():
                 return None
             return src.read_text(encoding="utf-8")
-        sp = self._sp(rel_path)
-        if not sp.exists():
-            return None
-        return str(sp.read_text())
+        # Single-writer S3 keys (e.g. heartbeats) may rotate ETag mid-read; retry twice.
+        for attempt in range(3):
+            sp = self._sp(rel_path)
+            if not sp.exists():
+                return None
+            try:
+                return str(sp.read_text())
+            except OSError as exc:
+                if attempt < 2 and "FileExpired" in type(exc).__name__:
+                    time.sleep(0.1)
+                    continue
+                raise
+        return None
 
     def write_json(self, rel_path: str, payload: dict[str, Any]) -> str:
         text = json.dumps(payload, indent=2, sort_keys=False) + "\n"
@@ -309,7 +318,11 @@ class BusClient:
     def list_heartbeats(self) -> list[dict[str, Any]]:
         out: list[dict[str, Any]] = []
         for rel in self.list_files("heartbeats", suffix=".json"):
-            data = self.read_json(rel)
+            try:
+                data = self.read_json(rel)
+            except OSError as exc:
+                log.debug("Skipping transiently overwritten heartbeat %s: %s", rel, exc)
+                continue
             if data is not None:
                 out.append(data)
         return out

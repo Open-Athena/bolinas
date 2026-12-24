@@ -30,6 +30,8 @@ from scaling_fit.search_space import (
 STAGE2_GBS_GRID: tuple[int, ...] = (16, 32, 64)
 STAGE2_LR_STEP_RATIO = 1.30
 STAGE2_NUM_LRS = 9
+STAGE2_CENTER_FACTOR = (3.5 / 6.5) ** 0.4  # ~0.7805 per EXECUTION_PLAN.md
+STAGE1_BASIN_CAP_MARGIN = 0.025
 
 STAGE3_HELD_OUT_CONFIGS: tuple[dict[str, Any], ...] = (
     {"hidden_size": 512, "num_layers": 6, "tokens": 4_000_000_000, "gbs": 32},
@@ -192,15 +194,16 @@ def plan_stage2_lr_grids(
     num_lrs: int = STAGE2_NUM_LRS,
     step_ratio: float = STAGE2_LR_STEP_RATIO,
     gbs_ref: int = 32,
+    center_factor: float = STAGE2_CENTER_FACTOR,
 ) -> dict[int, list[float]]:
     """Build 9-point 1.30x-spaced GBS-centered muonh_lr grids for Stage 2."""
     half = num_lrs // 2
     offsets = list(range(-half, -half + num_lrs))
     grids: dict[int, list[float]] = {}
     for gbs in gbs_values:
-        # Center on Stage 1 LR scaled by sqrt(gbs / gbs_ref) and shifted slightly downward
-        # by ~0.85x so the 14B-token optimum (4x longer than 3.5B) sits well inside the grid.
-        center = float(stage1_lr_opt) * math.sqrt(float(gbs) / float(gbs_ref)) * 0.85
+        # Center on Stage 1 LR scaled by sqrt(gbs / gbs_ref) * (3.5/6.5)^0.4 (~0.7805)
+        # so both 2.7B and 14.0B optima sit comfortably interior across candidate exponents.
+        center = float(stage1_lr_opt) * math.sqrt(float(gbs) / float(gbs_ref)) * float(center_factor)
         grids[gbs] = [float(center * (step_ratio**k)) for k in offsets]
     return grids
 
@@ -209,8 +212,9 @@ def analyze_stage1_ledger(
     ledger_db: Path,
     *,
     min_feas_prob: float = 0.90,
+    cap_margin: float = STAGE1_BASIN_CAP_MARGIN,
 ) -> dict[str, Any]:
-    """Run full Stage 1 GP optimum extraction, sensitivity analysis, and Stage 2 grid planning."""
+    """Run full Stage 1 GP optimum extraction, CV cap diagnostic, sensitivities, and Stage 2 plan."""
     conn = sqlite3.connect(str(ledger_db))
     conn.row_factory = sqlite3.Row
     try:
@@ -246,11 +250,45 @@ def analyze_stage1_ledger(
     y_np = np.asarray(Y_raw, dtype=np.float64)
     f_np = np.asarray(is_fail, dtype=bool)
 
-    fit = fit_decoupled_gps(x_np, y_np, f_np)
+    fit = fit_decoupled_gps(x_np, y_np, f_np, cap_margin=cap_margin)
     opt = extract_stage1_optimum(fit, x_np, y_np, min_feas_prob=min_feas_prob)
     opt_dict = summarize_gp_optimum_dict(opt)
+    opt_dict["cap_margin"] = float(cap_margin)
     opt_dict["denoised_obs_trial_id"] = trial_ids[opt.denoised_obs_index]
     opt_dict["raw_obs_trial_id"] = trial_ids[opt.raw_obs_index]
+
+    # Diagnostic cross-check across cap margins (including +0.080 tail-outlier comparison) + 5-fold CV.
+    rng_cv = np.random.default_rng(42)
+    folds = np.array_split(rng_cv.permutation(len(x_np)), 5)
+    cap_diagnostics: dict[str, Any] = {}
+    for cm in (0.015, 0.025, 0.040, 0.080):
+        c_fit = fit_decoupled_gps(x_np, y_np, f_np, cap_margin=cm)
+        c_opt = extract_stage1_optimum(c_fit, x_np, y_np, min_feas_prob=min_feas_prob)
+        errs_basin: list[float] = []
+        errs_all: list[float] = []
+        for k in range(5):
+            te = folds[k]
+            tr = np.concatenate([folds[j] for j in range(5) if j != k])
+            cv_fit = fit_decoupled_gps(x_np[tr], y_np[tr], f_np[tr], cap_margin=cm)
+            te_valid = [int(i) for i in te if not f_np[i]]
+            pm_cv, _, _ = cv_fit.predict_loss_and_feas(x_np[te_valid])
+            for i_te, pred_v in zip(te_valid, pm_cv, strict=True):
+                err = float(pred_v - y_np[i_te])
+                errs_all.append(err)
+                if y_np[i_te] < 1.20:
+                    errs_basin.append(err)
+        cap_diagnostics[f"cap_{cm:.3f}"] = {
+            "cap_margin": cm,
+            "capped_count": int(np.sum(y_np[~f_np] > c_fit.cap_loss)),
+            "cv5_basin_rmse_nats": float(math.sqrt(np.mean(np.square(errs_basin)))),
+            "cv5_all_rmse_nats": float(math.sqrt(np.mean(np.square(errs_all)))),
+            "gp_optimum_pred_loss": c_opt.gp_optimum_pred_loss,
+            "gp_optimum_pred_std": c_opt.gp_optimum_pred_std,
+            "gp_optimum_params": asdict(c_opt.gp_optimum_params),
+            "denoised_obs_trial_id": trial_ids[c_opt.denoised_obs_index],
+            "epsilon_slice_range_nats": c_opt.epsilon_slice_range_nats,
+            "lengthscales": c_opt.lengthscales,
+        }
 
     # Top-10 valid observed trials ranked by raw 3.5B loss.
     valid_pairs = [
@@ -299,6 +337,7 @@ def analyze_stage1_ledger(
             "gp_diverged": int(np.sum(f_np)),
         },
         "optimum": opt_dict,
+        "gp_cap_diagnostics": cap_diagnostics,
         "top10_valid_trials": top10,
         "horizon_rank_stability": horizon_stability,
         "stage2_plan": {
@@ -439,7 +478,8 @@ def fit_stage2_candidate_rules(
     primary_rules = [rule_delphi, rule_theo, rule_rfixed, rule_free]
     all_rules = [*primary_rules, rule_delphi_diag, rule_theo_diag]
 
-    # Score in-sample Stage 2 log-LR fit error for every rule.
+    # Score in-sample Stage 2 log-LR fit error and R^2 for every rule.
+    ss_tot = float(np.sum((log_lr - np.mean(log_lr)) ** 2))
     stage2_scores: dict[str, dict[str, float]] = {}
     for rule in all_rules:
         errs = [
@@ -447,7 +487,10 @@ def fit_stage2_candidate_rules(
             for r in usable
         ]
         arr_e = np.asarray(errs, dtype=np.float64)
+        ss_res = float(np.sum(arr_e**2))
+        r_sq = 1.0 - (ss_res / ss_tot) if ss_tot > 0.0 else 1.0
         stage2_scores[rule.name] = {
+            "r_squared": float(r_sq),
             "rms_log_err": float(np.sqrt(np.mean(arr_e**2))),
             "mean_log_bias": float(np.mean(arr_e)),
             "max_abs_log_err": float(np.max(np.abs(arr_e))),
