@@ -44,7 +44,7 @@ log = logging.getLogger("scaling_fit.controller")
 PEER_PREFERENCE: tuple[str, ...] = ("cw-rno2a", "cw-us-east-02a", "cw-us-west-01a")
 POD_FAULT_CORDON_THRESHOLD = 2
 HEARTBEAT_STALE_SECONDS = 300.0
-POD_LAUNCH_GRACE_SECONDS = 600.0
+POD_LAUNCH_GRACE_SECONDS = 1200.0
 SSO_EXPIRED_EXIT_CODE = 42
 
 

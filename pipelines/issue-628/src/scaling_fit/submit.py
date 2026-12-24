@@ -176,6 +176,7 @@ def build_wandb_uploader_submit_argv(
     target_cluster: str = "cw-rno2a",
     timeout_seconds: int = 86400,
     poll_interval: float = 20.0,
+    max_workers: int = 1,
     once: bool = False,
     wandb_secret_ref: str = DEFAULT_WANDB_SECRET_REF,
     git_sha: str = "unknown",
@@ -191,6 +192,7 @@ def build_wandb_uploader_submit_argv(
         "uv run --locked --python-preference only-managed "
         "python -m scaling_fit.wandb_uploader "
         f"--bus-root {shlex.quote(bus_root)} "
+        f"--max-workers {max_workers} "
         f"--poll-interval {poll_interval}{extra}"
     )
     bash_cmd = _common_remote_prefix(git_sha, lock_sha, source_sha) + exec_cmd
@@ -348,6 +350,7 @@ def main() -> None:
     p_wb.add_argument("--job-name", required=True)
     p_wb.add_argument("--bus-root", required=True)
     p_wb.add_argument("--target-cluster", default="cw-rno2a")
+    p_wb.add_argument("--max-workers", type=int, default=1)
     p_wb.add_argument("--once", action="store_true")
     p_wb.add_argument("--iris-bin", default="iris")
     p_wb.add_argument("--wait", action="store_true")
@@ -393,6 +396,7 @@ def main() -> None:
             job_name=args.job_name,
             bus_root=args.bus_root,
             target_cluster=args.target_cluster,
+            max_workers=args.max_workers,
             once=args.once,
             git_sha=git_sha,
             lock_sha=lock_sha,

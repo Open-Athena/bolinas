@@ -9,6 +9,13 @@ from pathlib import Path
 import numpy as np
 import pytest
 
+from scaling_fit.analysis import (
+    CandidateLrRule,
+    evaluate_stage3_transfer_and_width_drift,
+    fit_local_log_lr_quadratic,
+    fit_stage2_candidate_rules,
+    plan_stage2_lr_grids,
+)
 from scaling_fit.bo import (
     extract_stage1_optimum,
     fit_decoupled_gps,
@@ -404,3 +411,75 @@ def test_peer_selection_wandb_subsampling_and_submit_security(tmp_path: Path) ->
     assert wb_argv[wb_argv.index("--secret-ref") + 1] == "secret/tasks/users/me/wandb"
     assert "api.forge.coreweave.com" in wb_argv
     assert "IRIS_ENABLE_INSECURE_SECRET" not in " ".join(wb_argv)
+
+
+def test_analysis_quadratic_bowl_stage2_rules_and_deconfounded_width_drift() -> None:
+    # 1. Local quadratic fit recovers exact known optimum on a 9-point log-spaced bowl.
+    lr_true = 0.0024
+    lrs = [lr_true * (1.30**k) for k in range(-4, 5)]
+    losses = [1.15 + 0.04 * (math.log(lr / lr_true) ** 2) for lr in lrs]
+    bowl = fit_local_log_lr_quadratic(lrs, losses)
+    assert bowl.is_interior is True
+    assert bowl.is_convex is True
+    assert bowl.lr_opt == pytest.approx(lr_true, rel=1e-10)
+    assert bowl.loss_opt == pytest.approx(1.15, abs=1e-10)
+
+    # 2. Stage 2 candidate rule fitting recovers exact synthetic power-law (p=-0.42, r=0.47).
+    a_true, p_true, r_true = 0.85, -0.42, 0.47
+    s1_lr = a_true * (3.5e9**p_true) * (262144**r_true)
+    s2_optima = []
+    for gbs in (16, 32, 64):
+        tpb = gbs * 8192
+        for tok in (2.7e9, 4.2e9, 6.5e9, 9.8e9, 14.0e9):
+            s2_optima.append(
+                {
+                    "tokens": tok,
+                    "tpb": tpb,
+                    "lr_opt": a_true * (tok**p_true) * (tpb**r_true),
+                    "is_interior": True,
+                    "is_convex": True,
+                }
+            )
+    s2_fit = fit_stage2_candidate_rules(stage1_lr_opt=s1_lr, stage2_optima=s2_optima)
+    free_rule = CandidateLrRule(**s2_fit["rules"]["wsm_refit_free_pr"])
+    assert free_rule.p == pytest.approx(p_true, abs=1e-9)
+    assert free_rule.r == pytest.approx(r_true, abs=1e-9)
+    assert free_rule.A == pytest.approx(a_true, rel=1e-8)
+
+    # Stage 2 grid planning centers around Stage 1 LR * sqrt(GBS / 32).
+    grids = plan_stage2_lr_grids(s1_lr)
+    assert set(grids.keys()) == {16, 32, 64}
+    assert len(grids[32]) == 9
+    assert grids[64][4] / grids[32][4] == pytest.approx(math.sqrt(2.0), rel=1e-12)
+
+    # 3. De-confounded d^q test: zero drift -> adopt_nonzero_q=False; strong monotonic drift -> True.
+    def _make_held_out(q_val: float) -> dict[int, tuple[dict[str, float], object]]:
+        out = {}
+        for d, tok, gbs in ((512, 4.0e9, 32), (768, 8.0e9, 32), (1024, 12.0e9, 64)):
+            tpb = gbs * 8192
+            lr_star = (
+                free_rule.predict_lr(tokens=tok, tpb=tpb) * ((d / 384.0) ** q_val)
+            )
+            g_lrs = [lr_star * (1.4**k) for k in range(-2, 3)]
+            g_los = [1.05 + 0.03 * (math.log(x / lr_star) ** 2) for x in g_lrs]
+            out[d] = ({"tokens": tok, "tpb": tpb}, fit_local_log_lr_quadratic(g_lrs, g_los))
+        return out
+
+    res_zero = evaluate_stage3_transfer_and_width_drift(
+        rules=[free_rule],
+        stage2_ref_rule=free_rule,
+        held_out_bowls=_make_held_out(0.0),  # type: ignore[arg-type]
+        d_ref_anchor={"hidden_size": 384, "tokens": 3.5e9, "tpb": 262144, "lr_opt": s1_lr},
+    )
+    assert res_zero["deconfounded_width_drift"]["adopt_nonzero_q"] is False
+    assert abs(res_zero["deconfounded_width_drift"]["q_hat"]) < 1e-8
+
+    res_drift = evaluate_stage3_transfer_and_width_drift(
+        rules=[free_rule],
+        stage2_ref_rule=free_rule,
+        held_out_bowls=_make_held_out(-0.20),  # type: ignore[arg-type]
+        d_ref_anchor={"hidden_size": 384, "tokens": 3.5e9, "tpb": 262144, "lr_opt": s1_lr},
+    )
+    assert res_drift["deconfounded_width_drift"]["adopt_nonzero_q"] is True
+    assert res_drift["deconfounded_width_drift"]["q_hat"] == pytest.approx(-0.20, abs=1e-6)
+

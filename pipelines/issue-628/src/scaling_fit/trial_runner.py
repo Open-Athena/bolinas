@@ -180,16 +180,19 @@ def run_trial_spec(
     *,
     work_dir: Path,
     ep: int = 1,
+    manage_process_group: bool = True,
 ) -> int:
     """Execute one TrialSpec using unmodified run_training(..., enable_wandb=False)."""
     ensure_python_include_path()
     use_cuda = torch.cuda.is_available()
     world_size = int(os.environ.get("WORLD_SIZE", "1"))
     local_rank = int(os.environ.get("LOCAL_RANK", "0"))
-    if world_size > 1:
+    created_pg = False
+    if manage_process_group and world_size > 1 and not dist.is_initialized():
         if use_cuda:
             torch.cuda.set_device(local_rank)
         dist.init_process_group(backend="nccl" if use_cuda else "gloo")
+        created_pg = True
 
     rank = dist.get_rank() if dist.is_initialized() else 0
     device = torch.device(f"cuda:{local_rank}" if use_cuda else "cpu")
@@ -343,7 +346,7 @@ def run_trial_spec(
             return PREEMPT_EXIT_CODE
         return 0
     finally:
-        if dist.is_initialized():
+        if created_pg and dist.is_initialized():
             dist.destroy_process_group()
 
 
