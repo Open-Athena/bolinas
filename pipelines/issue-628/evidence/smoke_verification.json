@@ -1,0 +1,89 @@
+{
+  "smoke_jobs": {
+    "parity_and_bench": "/eczech/mdna-exp628-smoke-parity-bench",
+    "worker_pod": "/eczech/mdna-exp628-smoke-pod001",
+    "wandb_uploader_pass1": "/eczech/mdna-exp628-smoke-wb-pass1",
+    "wandb_uploader_pass2": "/eczech/mdna-exp628-smoke-wb-pass2"
+  },
+  "val_parity": {
+    "check": "val_batch_size_parity",
+    "hidden_size": 384,
+    "batch_a": 8,
+    "batch_b": 32,
+    "num_windows": 35399,
+    "loss_a": 4.237061639365403,
+    "loss_b": 4.237061421675076,
+    "abs_diff_weighted": 2.1769032709784142e-07,
+    "loss_unweighted_a": 4.2361032056964625,
+    "loss_unweighted_b": 4.236102977268327,
+    "abs_diff_unweighted": 2.2842813507395476e-07,
+    "max_stratum_abs_diff": 4.937093786239188e-06,
+    "duration_a_sec": 109.35264818000724,
+    "duration_b_sec": 64.8188768740074,
+    "speedup": 1.6870494129752198,
+    "tolerance": 1e-05,
+    "passed": true
+  },
+  "throughput_bench": {
+    "check": "stage1_throughput_bench",
+    "hidden_size": 384,
+    "global_batch_size": 32,
+    "steps": 35,
+    "results": [
+      {
+        "grad_accum_steps": 4,
+        "micro_batch_size": 8,
+        "status": "ok",
+        "steady_step_sec": 0.36460040899692103,
+        "steady_tokens_per_sec": 718569.3343645639,
+        "steady_mfu_percent": 7.037053555086155,
+        "peak_mem_gb": 17.099716186523438,
+        "grouped_mm_calls": 560,
+        "est_stage1_train_hours": 1.3521611279216368
+      },
+      {
+        "grad_accum_steps": 2,
+        "micro_batch_size": 16,
+        "status": "ok",
+        "steady_step_sec": 0.34254426800180227,
+        "steady_tokens_per_sec": 764534.6400462994,
+        "steady_mfu_percent": 7.487198450351297,
+        "peak_mem_gb": 29.088430404663086,
+        "grouped_mm_calls": 280,
+        "est_stage1_train_hours": 1.2703634783589062
+      },
+      {
+        "grad_accum_steps": 1,
+        "micro_batch_size": 32,
+        "status": "ok",
+        "steady_step_sec": 0.3320790090074297,
+        "steady_tokens_per_sec": 788825.5731358714,
+        "steady_mfu_percent": 7.7250830759253795,
+        "peak_mem_gb": 52.16646194458008,
+        "grouped_mm_calls": 140,
+        "est_stage1_train_hours": 1.2315519025717205
+      }
+    ]
+  },
+  "fleet_median": {
+    "median_step_sec": 0.37154947449744213,
+    "num_samples": 8,
+    "updated_at": 1798079515.047619
+  },
+  "smoke_results_count": 10,
+  "smoke_milestones_count": 36,
+  "divergence_probe": {
+    "trial_id": "smoke-div01",
+    "status": "diverged",
+    "reason": "child_nonfinite_crash_rc=1",
+    "last_step": 1,
+    "wall_seconds": 26.23
+  },
+  "wandb_uploaded_markers": 10,
+  "live_peer_free_h100s": {
+    "cw-rno2a": 44,
+    "cw-us-east-02a": 7,
+    "cw-us-east-08a": 0,
+    "cw-us-west-01a": 0
+  }
+}
