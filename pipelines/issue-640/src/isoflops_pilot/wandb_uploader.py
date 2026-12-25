@@ -151,7 +151,7 @@ def main() -> None:
     api_key = _resolve_wandb_api_key()
 
     while True:
-        rels = bus.list_prefix("results/")
+        rels = bus.list_files("results")
         uploaded = 0
         for rel in sorted(rels):
             if not rel.endswith(".json"):

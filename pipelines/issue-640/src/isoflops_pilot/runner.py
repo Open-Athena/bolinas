@@ -263,9 +263,10 @@ def run_spec_local(
                 dp=parallel.dp,
                 cp=parallel.cp,
                 ep=parallel.ep,
+                world_size=world_size,
                 optimizer=optimizer_cfg,
                 seq_len=spec.seq_len,
-                global_batch_size=spec.global_batch_size,
+                global_batch_tokens=spec.global_batch_size * spec.seq_len,
                 grad_accum_steps=spec.grad_accum_steps,
                 total_steps=spec.total_steps,
                 repeat_weight=spec.repeat_weight,
@@ -273,10 +274,11 @@ def run_spec_local(
                 merge_windows=merge_windows,
                 checkpoint=checkpoint_cfg,
                 validation=val_cfg,
+                seed=spec.seed,
+                data_prefix=spec.data_prefix,
                 stratum_weights=resolved_weights,
                 git_sha=git_sha,
                 gpu_type=gpu_type,
-                wandb_run_id=spec.wandb_run_id,
             )
             metadata["isoflop_spec"] = spec.to_dict()
             metadata["hostname"] = socket.gethostname()

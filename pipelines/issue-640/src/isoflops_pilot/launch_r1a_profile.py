@@ -130,7 +130,7 @@ def main() -> None:
             bus.write_json(rel, s.to_dict())
             rels.append(rel)
         argv = build_gpu_submit_argv(
-            job_name=f"mdna-exp640-r1a-v2-{gname}",
+            job_name=f"mdna-exp640-r1a-v3-{gname}",
             bus_root=BUS_ROOT,
             spec_rels=rels,
             target_cluster=clusters[gname],
