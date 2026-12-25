@@ -154,31 +154,108 @@ def test_bert_mlm_mask_excludes_eos_stitch_and_pad_and_is_deterministic() -> Non
     assert np.any(batch_a.input_ids[masked_positions] == MASK_TOKEN_ID)
 
 
-def test_scaling_heuristic_v0_medium_is_deterministic_and_matches_layer_rule() -> None:
+def test_scaling_heuristic_calibrated_muonh_wsm_and_api_contracts() -> None:
+    import marin_dna.models.bimamba_moe.scaling as scaling_mod
+
+    # Removed Chinchilla auto-width shims must not exist.
+    assert not hasattr(scaling_mod, "DEFAULT_CHINCHILLA_TOKENS_PER_DENSE_PARAM")
+    assert not hasattr(ScalingHeuristic, "select_hidden_size")
+
     heuristic = ScalingHeuristic()
-    rec_a = heuristic.recommend(target_flops=3.49e19, hidden_size=1024, seq_len=8192)
-    rec_b = heuristic.recommend(target_flops=3.49e19, hidden_size=1024, seq_len=8192)
+    assert heuristic.min_beta2 == pytest.approx(0.80)
+    assert heuristic.muon_momentum == pytest.approx(0.8887)
+    assert heuristic.adam_to_muon_ratio == pytest.approx(1.2474)
+    assert heuristic.init_scale_mult == pytest.approx(3.2170)
+    assert heuristic.wsm_window_fraction == pytest.approx(0.20)
+    assert heuristic.wsm_merge_mode == "mean"
+    assert heuristic.wsm_reproject_hyperball is False
 
+    # Determinism, architecture parity (except calibrated init_scale_mult), and WSM fields.
+    rec_a = heuristic.recommend(hidden_size=1024, target_flops=3.49e19, seq_len=8192)
+    rec_b = heuristic.recommend(hidden_size=1024, target_flops=3.49e19, seq_len=8192)
     assert rec_a == rec_b
-    assert rec_a.model_spec == medium_bimamba_moe_spec()
-    assert rec_a.flop_breakdown.train_flops_per_token == 1_617_137_664
-    assert rec_a.train_config.batch_size >= 32
-    assert rec_a.train_config.muonh_lr == pytest.approx(
-        (13.0 / 3.0) * rec_a.train_config.adam_lr
-    )
-    assert rec_a.train_config.lr_schedule == "wsm"
-    assert rec_a.train_config.warmup_steps > 0
-    assert rec_a.train_config.decay_steps is None
-    assert rec_a.train_config.decay_curve is None
-    assert rec_a.train_config.min_lr_ratio is None
 
+    medium_spec = medium_bimamba_moe_spec()
+    assert medium_spec.initializer_range == pytest.approx(0.5 / math.sqrt(1024))
+    assert medium_spec.conv_initializer_range == pytest.approx(0.02)
+    assert rec_a.model_spec.num_hidden_layers == medium_spec.num_hidden_layers
+    assert rec_a.model_spec.moe_intermediate_size == medium_spec.moe_intermediate_size
+    assert rec_a.model_spec.initializer_range == pytest.approx(
+        heuristic.init_scale_mult * 0.5 / math.sqrt(1024), rel=1e-12
+    )
+    assert rec_a.model_spec.conv_initializer_range == pytest.approx(0.02, rel=1e-12)
+    assert rec_a.flop_breakdown.train_flops_per_token == 1_617_137_664
+
+    tc = rec_a.train_config
+    assert tc.batch_size >= 32
+    assert tc.adam_lr == pytest.approx(heuristic.adam_to_muon_ratio * tc.muonh_lr)
+    assert tc.beta1 == pytest.approx(0.9426)
+    assert tc.muon_momentum == pytest.approx(0.8887)
+    assert tc.epsilon == pytest.approx(
+        8.6545e-9 * math.sqrt(tc.tokens / tc.tokens_per_batch), rel=1e-12
+    )
+    assert tc.lr_schedule == "wsm"
+    assert tc.warmup_steps > 0
+    assert tc.wsm_window_fraction == pytest.approx(0.20)
+    assert tc.wsm_merge_mode == "mean"
+    assert tc.wsm_reproject_hyperball is False
+    assert tc.wsm_window_steps == round(tc.num_steps * 0.20)
+    assert tc.decay_steps is None
+    assert tc.decay_curve is None
+    assert tc.min_lr_ratio is None
+
+    # tokens=... and target_flops=... are mutually exclusive and numerically equivalent.
+    rec_tok = heuristic.recommend(
+        hidden_size=1024, tokens=tc.tokens, batch_size=tc.batch_size, seq_len=8192
+    )
+    assert rec_tok.train_config.target_flops == pytest.approx(3.49e19, rel=1e-12)
+    assert rec_tok.train_config.muonh_lr == pytest.approx(tc.muonh_lr, rel=1e-12)
+    assert rec_tok.train_config.adam_lr == pytest.approx(tc.adam_lr, rel=1e-12)
+
+    with pytest.raises(TypeError):
+        heuristic.recommend(target_flops=3.49e19)  # type: ignore[call-arg]
+    with pytest.raises(ValueError, match="exactly one of target_flops or tokens"):
+        heuristic.recommend(hidden_size=1024)
+    with pytest.raises(ValueError, match="exactly one of target_flops or tokens"):
+        heuristic.recommend(hidden_size=1024, target_flops=3.49e19, tokens=1e9)
+    with pytest.raises(ValueError, match="batch_size"):
+        heuristic.recommend(hidden_size=1024, tokens=1e9, batch_size=0)
+
+    # Stage 3 held-out spot-checks: theoretical_completed (0.532888 / sqrt(S)).
+    s3_512 = heuristic.recommend(
+        hidden_size=512, tokens=4.0e9, batch_size=32, seq_len=8192
+    )
+    s3_768 = heuristic.recommend(
+        hidden_size=768, tokens=8.0e9, batch_size=32, seq_len=8192
+    )
+    s3_1024 = heuristic.recommend(
+        hidden_size=1024, tokens=12.0e9, batch_size=64, seq_len=8192
+    )
+    assert s3_512.train_config.muonh_lr == pytest.approx(0.004314, rel=1e-3)
+    assert s3_768.train_config.muonh_lr == pytest.approx(0.003050, rel=1e-3)
+    assert s3_1024.train_config.muonh_lr == pytest.approx(0.003522, rel=1e-3)
+    assert s3_512.train_config.beta2 == pytest.approx(0.9738, rel=1e-12)
+    assert s3_1024.train_config.beta2 == pytest.approx(0.9738**2, rel=1e-12)
+
+    # beta2 scales smoothly below 0.95 and clips at min_beta2=0.80.
+    rec_bs128 = heuristic.recommend(hidden_size=768, tokens=8.0e9, batch_size=128)
+    assert rec_bs128.train_config.beta2 == pytest.approx(0.9738**4, rel=1e-12)
+    assert rec_bs128.train_config.beta2 < 0.95
+    rec_bs512 = heuristic.recommend(hidden_size=768, tokens=8.0e9, batch_size=512)
+    assert rec_bs512.train_config.beta2 == pytest.approx(0.80, rel=1e-12)
+
+    # WSD schedule clears WSM fields and validates decay fields.
     wsd_rec = ScalingHeuristic(
         lr_schedule="wsd", decay_fraction=0.1, decay_curve="1-sqrt"
-    ).recommend(target_flops=3.49e19, hidden_size=1024, seq_len=8192)
+    ).recommend(hidden_size=1024, target_flops=3.49e19, seq_len=8192)
     assert wsd_rec.train_config.lr_schedule == "wsd"
     assert wsd_rec.train_config.decay_curve == "1-sqrt"
     assert wsd_rec.train_config.min_lr_ratio == pytest.approx(0.05)
     assert wsd_rec.train_config.decay_steps is not None
+    assert wsd_rec.train_config.wsm_window_steps is None
+    assert wsd_rec.train_config.wsm_window_fraction is None
+    assert wsd_rec.train_config.wsm_merge_mode is None
+    assert wsd_rec.train_config.wsm_reproject_hyperball is None
     assert (
         wsd_rec.train_config.warmup_steps + wsd_rec.train_config.decay_steps
         <= wsd_rec.train_config.num_steps
@@ -187,12 +264,17 @@ def test_scaling_heuristic_v0_medium_is_deterministic_and_matches_layer_rule() -
         ScalingHeuristic(lr_schedule="cosine")
     with pytest.raises(ValueError, match="WSM schedule"):
         ScalingHeuristic(lr_schedule="wsm", min_lr_ratio=0.05)
+    with pytest.raises(ValueError, match="WSD schedule"):
+        ScalingHeuristic(lr_schedule="wsd", decay_fraction=0.1, wsm_window_fraction=0.2)
+    with pytest.raises(ValueError, match="wsm_merge_mode"):
+        ScalingHeuristic(lr_schedule="wsm", wsm_merge_mode="cosine")
     with pytest.raises(ValueError, match="warmup_fraction"):
         ScalingHeuristic(warmup_fraction=float("nan"))
+
     # Tiny-budget 1-step WSD recommendation keeps warmup_steps + decay_steps <= num_steps.
     one_step_wsd = ScalingHeuristic(
         lr_schedule="wsd", warmup_fraction=0.01, decay_fraction=0.1
-    ).recommend(target_flops=1e12, hidden_size=256, seq_len=8192)
+    ).recommend(hidden_size=256, target_flops=1e12, seq_len=8192)
     assert one_step_wsd.train_config.num_steps == 1
     assert one_step_wsd.train_config.warmup_steps == 0
     assert one_step_wsd.train_config.decay_steps == 1
@@ -599,12 +681,32 @@ def test_scaling_recipe_invariants_width_scaled_init_conv_fixed_and_dff64(
     )
 
     # Routed expert width rounds to multiples of 64: d_ff == d // 2 without sawtooth jump.
+    # BiMamba2MoeSpec defaults remain 0.5 / sqrt(d); ScalingHeuristic applies init_scale_mult
+    # while holding conv_initializer_range fixed at 0.02.
     heuristic = ScalingHeuristic()
     for d in (256, 384, 512, 640, 768, 896, 1024):
         assert default_moe_intermediate_size(d) == d // 2
+        assert default_initializer_range(d) == pytest.approx(
+            0.5 / math.sqrt(d), rel=1e-12
+        )
+        raw_spec = BiMamba2MoeSpec(
+            hidden_size=d,
+            num_hidden_layers=2,
+            num_heads=(2 * d) // 64,
+            moe_intermediate_size=default_moe_intermediate_size(d),
+            shared_expert_intermediate_size=d,
+        )
+        assert raw_spec.initializer_range == pytest.approx(
+            0.5 / math.sqrt(d), rel=1e-12
+        )
+        assert raw_spec.conv_initializer_range == pytest.approx(
+            DEFAULT_CONV_INITIALIZER_RANGE, rel=1e-12
+        )
         spec = heuristic.build_model_spec(d)
         assert spec.moe_intermediate_size == d // 2
-        assert spec.initializer_range == pytest.approx(0.5 / math.sqrt(d), rel=1e-12)
+        assert spec.initializer_range == pytest.approx(
+            heuristic.init_scale_mult * 0.5 / math.sqrt(d), rel=1e-12
+        )
         assert spec.conv_initializer_range == pytest.approx(
             DEFAULT_CONV_INITIALIZER_RANGE, rel=1e-12
         )

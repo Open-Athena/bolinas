@@ -1,0 +1,152 @@
+[
+  {
+    "trial_id": "s3-d512-lr00",
+    "job_name": "/eczech/mdna-exp628-s3-d512-lr00",
+    "hidden_size": 512,
+    "lr": 0.00198,
+    "gpus": 4
+  },
+  {
+    "trial_id": "s3-d512-lr01",
+    "job_name": "/eczech/mdna-exp628-s3-d512-lr01",
+    "hidden_size": 512,
+    "lr": 0.00297,
+    "gpus": 4
+  },
+  {
+    "trial_id": "s3-d512-lr02",
+    "job_name": "/eczech/mdna-exp628-s3-d512-lr02",
+    "hidden_size": 512,
+    "lr": 0.00446,
+    "gpus": 4
+  },
+  {
+    "trial_id": "s3-d512-lr03",
+    "job_name": "/eczech/mdna-exp628-s3-d512-lr03",
+    "hidden_size": 512,
+    "lr": 0.00669,
+    "gpus": 4
+  },
+  {
+    "trial_id": "s3-d512-lr04",
+    "job_name": "/eczech/mdna-exp628-s3-d512-lr04",
+    "hidden_size": 512,
+    "lr": 0.01003,
+    "gpus": 4
+  },
+  {
+    "trial_id": "s3-d768-lr00",
+    "job_name": "/eczech/mdna-exp628-s3-d768-lr00",
+    "hidden_size": 768,
+    "lr": 0.00147,
+    "gpus": 8
+  },
+  {
+    "trial_id": "s3-d768-lr01",
+    "job_name": "/eczech/mdna-exp628-s3-d768-lr01",
+    "hidden_size": 768,
+    "lr": 0.00221,
+    "gpus": 8
+  },
+  {
+    "trial_id": "s3-d768-lr02",
+    "job_name": "/eczech/mdna-exp628-s3-d768-lr02",
+    "hidden_size": 768,
+    "lr": 0.00331,
+    "gpus": 8
+  },
+  {
+    "trial_id": "s3-d768-lr03",
+    "job_name": "/eczech/mdna-exp628-s3-d768-lr03",
+    "hidden_size": 768,
+    "lr": 0.00497,
+    "gpus": 8
+  },
+  {
+    "trial_id": "s3-d768-lr04",
+    "job_name": "/eczech/mdna-exp628-s3-d768-lr04",
+    "hidden_size": 768,
+    "lr": 0.00745,
+    "gpus": 8
+  },
+  {
+    "trial_id": "s3-d1024-lr00",
+    "job_name": "/eczech/mdna-exp628-s3-d1024-lr00",
+    "hidden_size": 1024,
+    "lr": 0.00177,
+    "gpus": 8
+  },
+  {
+    "trial_id": "s3-d1024-lr01",
+    "job_name": "/eczech/mdna-exp628-s3-d1024-lr01",
+    "hidden_size": 1024,
+    "lr": 0.00266,
+    "gpus": 8
+  },
+  {
+    "trial_id": "s3-d1024-lr02",
+    "job_name": "/eczech/mdna-exp628-s3-d1024-lr02",
+    "hidden_size": 1024,
+    "lr": 0.00398,
+    "gpus": 8
+  },
+  {
+    "trial_id": "s3-d1024-lr03",
+    "job_name": "/eczech/mdna-exp628-s3-d1024-lr03",
+    "hidden_size": 1024,
+    "lr": 0.00598,
+    "gpus": 8
+  },
+  {
+    "trial_id": "s3-d1024-lr04",
+    "job_name": "/eczech/mdna-exp628-s3-d1024-lr04",
+    "hidden_size": 1024,
+    "lr": 0.00896,
+    "gpus": 8
+  },
+  {
+    "trial_id": "s3-d768-wsd-lr00",
+    "job_name": "/eczech/mdna-exp628-s3-d768-wsd-lr00",
+    "hidden_size": 768,
+    "lr": 0.00147,
+    "adam_to_muon_ratio": 1.2473833188224273,
+    "schedule": "wsd",
+    "gpus": 8
+  },
+  {
+    "trial_id": "s3-d768-wsd-lr01",
+    "job_name": "/eczech/mdna-exp628-s3-d768-wsd-lr01",
+    "hidden_size": 768,
+    "lr": 0.00221,
+    "adam_to_muon_ratio": 1.2473833188224273,
+    "schedule": "wsd",
+    "gpus": 8
+  },
+  {
+    "trial_id": "s3-d768-wsd-lr02",
+    "job_name": "/eczech/mdna-exp628-s3-d768-wsd-lr02",
+    "hidden_size": 768,
+    "lr": 0.00331,
+    "adam_to_muon_ratio": 1.2473833188224273,
+    "schedule": "wsd",
+    "gpus": 8
+  },
+  {
+    "trial_id": "s3-d768-rat-0p33x",
+    "job_name": "/eczech/mdna-exp628-s3-d768-rat-0p33x",
+    "hidden_size": 768,
+    "lr": 0.00221,
+    "adam_to_muon_ratio": 0.411636495211401,
+    "schedule": "wsm",
+    "gpus": 8
+  },
+  {
+    "trial_id": "s3-d768-rat-3p0x",
+    "job_name": "/eczech/mdna-exp628-s3-d768-rat-3p0x",
+    "hidden_size": 768,
+    "lr": 0.00221,
+    "adam_to_muon_ratio": 3.7421499564672818,
+    "schedule": "wsm",
+    "gpus": 8
+  }
+]
