@@ -1,0 +1,93 @@
+"""Unit tests for isoflops_pilot spec and analysis modules."""
+
+from __future__ import annotations
+
+import math
+
+import numpy as np
+
+from isoflops_pilot.analysis import (
+    IsoFlopRecord,
+    evaluate_extrapolation_subset,
+    fit_isoflop_parabola,
+    interpolate_model_for_flops_per_token,
+    robust_quad_logx,
+)
+from isoflops_pilot.spec import IsoFlopRunSpec, build_isoflop_run_spec
+
+
+def test_build_spec_roundtrip_and_exact_flops() -> None:
+    spec = build_isoflop_run_spec(
+        run_id="r1-c1e18-d512",
+        stage="r1",
+        hidden_size=512,
+        budget_flops=1e18,
+        nproc_per_node=4,
+        ep=4,
+        grad_accum_steps=1,
+    )
+    assert spec.wandb_run_id == "mdna-exp640-r1-c1e18-d512"
+    assert abs(spec.realized_flops() - 1e18) / 1e18 < 0.005
+    rt = IsoFlopRunSpec.from_dict(spec.to_dict())
+    assert rt == spec
+
+
+def test_robust_quad_recovers_minimum_with_outlier() -> None:
+    xs = np.array([1e9, 2e9, 4e9, 8e9, 1.6e10, 3.2e10])
+    u = np.log10(xs)
+    u_star = math.log10(5.0e9)
+    ys = 0.05 * (u - u_star) ** 2 + 1.15
+    ys_noisy = ys.copy()
+    ys_noisy[2] += 0.25  # interior outlier
+    a, b, _c = robust_quad_logx(xs, ys_noisy, delta=0.002)
+    assert a > 0
+    x_opt = 10.0 ** (-b / (2.0 * a))
+    assert abs(x_opt - 5.0e9) / 5.0e9 < 0.02
+
+
+def test_power_law_and_extrapolation() -> None:
+    budgets = [3e17, 1e18, 3e18, 1e19]
+    true_A, true_alpha = 2.0, 0.52
+    minima = {}
+    for b in budgets:
+        d_star = true_A * (b**true_alpha)
+        xs = d_star * np.array([0.25, 0.5, 1.0, 2.0, 4.0])
+        u = np.log10(xs)
+        u_star = math.log10(d_star)
+        recs = []
+        for idx, x in enumerate(xs):
+            f_tok = round(b / x)
+            loss = 1.15 + 0.04 * (u[idx] - u_star) ** 2
+            recs.append(
+                IsoFlopRecord(
+                    run_id=f"r{idx}",
+                    budget_flops=b,
+                    realized_flops=b,
+                    hidden_size=512,
+                    num_layers=6,
+                    active_params=35_650_000,
+                    total_params=630_200_000,
+                    dense_equiv_params=149_800_000.0,
+                    train_flops_per_token=f_tok,
+                    tokens=float(x),
+                    loss_10_1=float(loss),
+                    loss_1_1=float(loss - 0.01),
+                    global_batch_size=32,
+                    wall_seconds=100.0,
+                    mfu_percent=10.0,
+                    peak_mem_gb=25.0,
+                )
+            )
+        minima[b] = fit_isoflop_parabola(recs)
+        assert minima[b].is_interior
+        assert abs(minima[b].x_opt - d_star) / d_star < 1e-3
+
+    ev = evaluate_extrapolation_subset(minima, [3e17, 1e18, 3e18], [1e19])
+    assert abs(ev["D_law"]["alpha"] - true_alpha) < 1e-3
+    assert abs(ev["predictions"]["1.0e+19"]["D_rel_err"]) < 1e-2
+
+
+def test_interpolate_model_exact_at_grid_point() -> None:
+    d, na, _nt = interpolate_model_for_flops_per_token(1617137664.0)
+    assert abs(d - 1024.0) < 1.0
+    assert abs(na - 252_047_936) / 252_047_936 < 1e-4
