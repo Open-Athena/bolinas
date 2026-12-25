@@ -7,7 +7,7 @@ This package separates published model architectures from execution backends, tr
 1. **Reference models (`src/marin_dna/models/`):**
    - Idiomatic Hugging Face `PreTrainedModel` + `PretrainedConfig` definitions (`src/marin_dna/models/bimamba_moe/`).
    - Keep `config.json` strictly architectural: no hardware, parallelism, precision, or kernel selection flags.
-   - Define the canonical `state_dict` parameter tree, analytic FLOPs/token (`flops.py`), and `ScalingHeuristic` v0 (`scaling.py`).
+   - Define the canonical `state_dict` parameter tree, analytic FLOPs/token (`flops.py`), and calibrated `ScalingHeuristic` (`scaling.py`).
    - Pure-Python and NumPy submodules (`spec.py`, `tokenization.py`, `flops.py`, `scaling.py`) must remain importable without `torch`, `transformers`, or `wandb` so root `marin-dna` stays free of heavy runtime dependencies.
 
 2. **Composable backends (`src/marin_dna/backends/`):**
