@@ -8,9 +8,14 @@ from typing import Any
 from marin_dna.models.bimamba_moe.flops import compute_flops
 from marin_dna.models.bimamba_moe.scaling import DEFAULT_TARGET_STEPS, ScalingHeuristic
 from marin_dna.models.bimamba_moe.spec import BiMamba2MoeSpec
-from marin_dna.training.lr_schedule import LrScheduleConfig
-from marin_dna.training.merging import MergeWindowConfig
-from marin_dna.training.optimizer_config import HyperballOptimizerConfig
+from marin_dna.training.lr_schedule import (
+    DecayCurve,
+    LrScheduleConfig,
+    LrScheduleKind,
+    MergeCurve,
+    MergeWindowConfig,
+)
+from marin_dna.training.optimizer_config import HyperballOptimizerConfig, OptimizerKind
 
 PINNED_DATA_PREFIX = "s3://marin-us-east-02a/MarinDNA/data/opengenome2/phase1-300b-8k-v1"
 PINNED_VAL_PREFIX = "s3://marin-us-east-02a/MarinDNA/data/validation/opengenome2-phase1-decontam-v1"
@@ -37,7 +42,7 @@ class MergeHorizonSpec:
     def to_merge_window_config(self) -> MergeWindowConfig:
         return MergeWindowConfig(
             name=self.name,
-            mode="mean",
+            curve=MergeCurve.MEAN,
             window_steps=self.window_steps,
             snapshot_every=self.snapshot_every,
             target_step=self.target_step,
@@ -106,7 +111,7 @@ class IsoFlopRunSpec:
 
     def optimizer_config(self) -> HyperballOptimizerConfig:
         return HyperballOptimizerConfig(
-            kind="muonh",
+            kind=OptimizerKind.MUONH,
             learning_rate=self.muonh_lr,
             adam_lr=self.adam_lr,
             beta1=self.beta1,
@@ -118,12 +123,13 @@ class IsoFlopRunSpec:
 
     def lr_schedule_config(self) -> LrScheduleConfig:
         if self.lr_schedule_kind == "wsm":
-            return LrScheduleConfig(kind="wsm", warmup_steps=self.warmup_steps)
+            return LrScheduleConfig(kind=LrScheduleKind.WSM, warmup_steps=self.warmup_steps)
+        curve = DecayCurve(self.decay_curve) if self.decay_curve else DecayCurve.ONE_MINUS_SQRT
         return LrScheduleConfig(
-            kind="wsd",
+            kind=LrScheduleKind.WSD,
             warmup_steps=self.warmup_steps,
             decay_steps=int(self.decay_steps or 1),
-            decay_curve=str(self.decay_curve or "1-sqrt"),
+            decay_curve=curve,
             min_lr_ratio=float(self.min_lr_ratio if self.min_lr_ratio is not None else 0.05),
         )
 

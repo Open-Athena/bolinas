@@ -114,36 +114,8 @@ def main() -> None:
     repo_root = resolve_repo_root()
     git_sha = resolve_git_sha(repo_root)
     s3_sess = CoreWeaveS3Session(iris_bin="iris")
-    # Mint credentials via uvx marin-iris
-    import os
-    proc = subprocess.run(
-        ["uvx", "--from", "marin-iris", "--with", "marin-finelog==0.2.101.dev50424389447", "iris", "--cluster=marin", "auth", "cw-s3-creds"],
-        capture_output=True, text=True, check=True,
-    )
-    import json
-    import tempfile
-    from pathlib import Path
-    payload = json.loads(proc.stdout[proc.stdout.find("{"):])
-    ak = payload["AccessKeyId"]
-    sk = payload["SecretAccessKey"]
-    st = payload.get("SessionToken", "")
-    cfile = Path(tempfile.mkdtemp(prefix="cw_s3_")) / "credentials"
-    cfile.write_text(
-        f"[default]\naws_access_key_id = {ak}\n"
-        f"aws_secret_access_key = {sk}\n"
-        f"aws_session_token = {st}\n",
-        encoding="utf-8",
-    )
-    os.environ["AWS_SHARED_CREDENTIALS_FILE"] = str(cfile)
-    os.environ["AWS_ACCESS_KEY_ID"] = payload["AccessKeyId"]
-    os.environ["AWS_SECRET_ACCESS_KEY"] = payload["SecretAccessKey"]
-    if payload.get("SessionToken"):
-        os.environ["AWS_SESSION_TOKEN"] = payload["SessionToken"]
-    os.environ.setdefault("AWS_ENDPOINT_URL", "https://cwobject.com")
-    os.environ.setdefault("AWS_REGION", "us-east-1")
-    _ = s3_sess
-
-    bus = BusClient(BUS_ROOT)
+    s3_sess.ensure_credentials()
+    bus = BusClient(BUS_ROOT, s3_session=s3_sess)
     groups = build_groups()
     clusters = {
         "p1-1gpu": "cw-rno2a",
@@ -158,7 +130,7 @@ def main() -> None:
             bus.write_json(rel, s.to_dict())
             rels.append(rel)
         argv = build_gpu_submit_argv(
-            job_name=f"mdna-exp640-r1a-{gname}",
+            job_name=f"mdna-exp640-r1a-v2-{gname}",
             bus_root=BUS_ROOT,
             spec_rels=rels,
             target_cluster=clusters[gname],
@@ -168,7 +140,10 @@ def main() -> None:
             git_sha=git_sha,
             no_wait=True,
         )
-        print(f"Submitting {gname} ({len(specs)} configs, {nproc}x H100 on {clusters[gname]})...", flush=True)
+        print(
+            f"Submitting {gname} ({len(specs)} configs, {nproc}x H100 on {clusters[gname]})...",
+            flush=True,
+        )
         subprocess.run(argv, cwd=repo_root, check=True)
 
 

@@ -91,3 +91,47 @@ def test_interpolate_model_exact_at_grid_point() -> None:
     d, na, _nt = interpolate_model_for_flops_per_token(1617137664.0)
     assert abs(d - 1024.0) < 1.0
     assert abs(na - 252_047_936) / 252_047_936 < 1e-4
+
+
+def test_spec_constructs_valid_marin_dna_configs(tmp_path) -> None:
+    from marin_dna.backends.distributed import ParallelConfig
+    from marin_dna.backends.ops import (
+        BackendConfig,
+        ConvBackendKind,
+        MoeBackendKind,
+        SsdBackendKind,
+    )
+    from marin_dna.training.trainer import TrainRunConfig
+    from marin_dna.training.validation_config import ValidationConfig
+
+    spec = build_isoflop_run_spec(
+        run_id="r1-smoke-d384",
+        stage="r1",
+        hidden_size=384,
+        budget_flops=3e17,
+        nproc_per_node=4,
+        ep=4,
+        grad_accum_steps=1,
+    )
+    opt = spec.optimizer_config()
+    lrs = spec.lr_schedule_config()
+    mws = tuple(h.to_merge_window_config() for h in spec.horizons)
+    cfg = TrainRunConfig(
+        model_spec=spec.model_spec(),
+        metrics_path=tmp_path / "metrics.jsonl",
+        parallel=ParallelConfig(dp=4, cp=1, ep=4),
+        backend=BackendConfig(
+            ssd=SsdBackendKind.TRITON,
+            moe=MoeBackendKind.GROUPED_MM,
+            conv=ConvBackendKind.TRITON,
+        ),
+        optimizer=opt,
+        lr_schedule=lrs,
+        merge_windows=mws,
+        validation=ValidationConfig(data_prefix=spec.val_prefix, eval_merged_windows=True, eval_every=0, eval_final=False),
+        seq_len=spec.seq_len,
+        global_batch_size=spec.global_batch_size,
+        grad_accum_steps=spec.grad_accum_steps,
+        total_steps=spec.total_steps,
+    )
+    assert cfg.total_steps == spec.total_steps

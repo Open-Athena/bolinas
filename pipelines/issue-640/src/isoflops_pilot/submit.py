@@ -35,14 +35,7 @@ def resolve_git_sha(repo_root: Path) -> str:
 
 
 def resolve_iris_cmd() -> list[str]:
-    return [
-        "uvx",
-        "--from",
-        "marin-iris",
-        "--with",
-        "marin-finelog==0.2.101.dev50424389447",
-        "iris",
-    ]
+    return ["iris"]
 
 
 def build_gpu_submit_argv(
@@ -102,10 +95,12 @@ def build_gpu_submit_argv(
         disk,
         "--timeout",
         str(timeout_seconds),
-        "--max-retries-failure",
-        "0",
-        "--max-retries-preemption",
-        "3",
+        "--termination-grace",
+        "300",
+        "--enable-extra-resources",
+        "--no-sync",
+        "--secret-behavior",
+        "isolate",
         "--job-name",
         job_name,
     ]
@@ -156,6 +151,7 @@ def build_uploader_submit_argv(
         "api.forge.coreweave.com",
         "--egress-allow",
         "forge.coreweave.com",
+        "--no-sync",
         "--secret-behavior",
         "isolate",
         "--secret-ref",
