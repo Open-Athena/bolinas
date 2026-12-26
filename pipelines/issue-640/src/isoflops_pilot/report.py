@@ -507,7 +507,7 @@ def plot_fig2_power_laws(summary: dict[str, Any], svg_dir: Path, png_dir: Path) 
     a_df, r2_df = pl_def19["alpha"], pl_def19["r2"]
     ax1.plot(
         c_grid, y_clean, color=C_BLUE, linewidth=2.1,
-        label=f"Pre-knee 1e18-3e19 (GBS<=256): C^{a_cl:.3f} (R^2={r2_cl:.3f})",
+        label=f"Lower budgets 1e18-3e19 (GBS<=256): C^{a_cl:.3f} (R^2={r2_cl:.3f})",
     )
     ax1.plot(
         c_grid, y_def19, color=C_ORANGE, linewidth=1.7, linestyle="--",
@@ -517,7 +517,7 @@ def plot_fig2_power_laws(summary: dict[str, Any], svg_dir: Path, png_dir: Path) 
         a_po, r2_po = pl_post["alpha"], pl_post["r2"]
         ax1.plot(
             c_post, pl_post["A"] * (c_post ** a_po), color=C_PURPLE, linewidth=2.4, linestyle="-",
-            label=f"Post-knee 1e19-1e20 (GBS<=256): C^{a_po:.3f} (R^2={r2_po:.4f})",
+            label=f"Upper budgets 1e19-1e20 (GBS<=256): C^{a_po:.3f} (R^2={r2_po:.4f})",
         )
 
     ax1.scatter(cs_4, d_clean, color=C_BLUE, s=80, zorder=5, edgecolors="white", linewidth=0.9)
