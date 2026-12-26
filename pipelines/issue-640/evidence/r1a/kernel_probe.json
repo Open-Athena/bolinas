@@ -1,0 +1,493 @@
+{
+  "results": [
+    {
+      "d": 384,
+      "mb": 16,
+      "compile_blocks": false,
+      "compiled_ok": false,
+      "compile_err": "",
+      "step_ms": 155.60329626702392,
+      "tps": 842347.1940791868,
+      "mfu_pct": 8.249228060857408,
+      "top_cuda_ops": [
+        {
+          "name": "aten::mm",
+          "cuda_ms": 33.165046333333414,
+          "cuda_pct": 10.733804044676372,
+          "cpu_ms": 2.21447066666659,
+          "calls": 99
+        },
+        {
+          "name": "MambaChunkScanCombinedFnBackward",
+          "cuda_ms": 23.032690666666745,
+          "cuda_pct": 7.454486441924965,
+          "cpu_ms": 8.078885333333089,
+          "calls": 8
+        },
+        {
+          "name": "_TritonCausalConv1dSiLUFnBackward",
+          "cuda_ms": 11.404939000000013,
+          "cuda_pct": 3.6911867734810784,
+          "cpu_ms": 0.7656566666667253,
+          "calls": 8
+        },
+        {
+          "name": "MambaChunkScanCombinedFn",
+          "cuda_ms": 10.929366666666706,
+          "cuda_pct": 3.5372686940741267,
+          "cpu_ms": 3.21721433333336,
+          "calls": 8
+        },
+        {
+          "name": "aten::_grouped_mm",
+          "cuda_ms": 10.353858000000036,
+          "cuda_pct": 3.3510064108279174,
+          "cpu_ms": 0.42378133333319207,
+          "calls": 36
+        },
+        {
+          "name": "LayerNormFnBackward",
+          "cuda_ms": 8.51313800000002,
+          "cuda_pct": 2.7552608906035525,
+          "cpu_ms": 1.059512999999948,
+          "calls": 8
+        },
+        {
+          "name": "_layer_norm_bwd_kernel",
+          "cuda_ms": 8.51313800000002,
+          "cuda_pct": 2.7552608906035525,
+          "cpu_ms": 0.0,
+          "calls": 8
+        },
+        {
+          "name": "_causal_conv1d_silu_bwd_dpre_kernel",
+          "cuda_ms": 8.141626666666639,
+          "cuda_pct": 2.6350219555423053,
+          "cpu_ms": 0.0,
+          "calls": 8
+        },
+        {
+          "name": "void cutlass::Kernel2<cutlass_80_tensorop_bf16_s16816gemm_bf16_128x256_64x3_tn_a",
+          "cuda_ms": 7.63025566666665,
+          "cuda_pct": 2.469517705888559,
+          "cpu_ms": 0.0,
+          "calls": 8
+        },
+        {
+          "name": "aten::copy_",
+          "cuda_ms": 6.988044666666712,
+          "cuda_pct": 2.261667339570613,
+          "cpu_ms": 0.5739626666668882,
+          "calls": 167
+        },
+        {
+          "name": "aten::topk",
+          "cuda_ms": 6.592236666666664,
+          "cuda_pct": 2.133564834643741,
+          "cpu_ms": 0.07650799999999132,
+          "calls": 4
+        },
+        {
+          "name": "aten::add_",
+          "cuda_ms": 6.362603333333349,
+          "cuda_pct": 2.0592444439121205,
+          "cpu_ms": 0.21750266666671572,
+          "calls": 48
+        },
+        {
+          "name": "void cutlass::Kernel2<cutlass_80_tensorop_bf16_s16816gemm_bf16_128x256_64x3_nt_a",
+          "cuda_ms": 6.352439000000023,
+          "cuda_pct": 2.0559547767984925,
+          "cpu_ms": 0.0,
+          "calls": 8
+        },
+        {
+          "name": "void cutlass::Kernel2<cutlass_80_tensorop_bf16_s16816gemm_bf16_128x256_64x3_nn_a",
+          "cuda_ms": 6.335808666666649,
+          "cuda_pct": 2.05057240110681,
+          "cpu_ms": 0.0,
+          "calls": 8
+        },
+        {
+          "name": "void at::native::sbtopk::gatherTopK<float, unsigned int, 2, false>(at::cuda::det",
+          "cuda_ms": 6.253644333333344,
+          "cuda_pct": 2.023980071200285,
+          "cpu_ms": 0.0,
+          "calls": 4
+        },
+        {
+          "name": "_chunk_scan_chunk_state_bwd_dx_kernel",
+          "cuda_ms": 6.221891333333367,
+          "cuda_pct": 2.0137032732605276,
+          "cpu_ms": 0.0,
+          "calls": 8
+        },
+        {
+          "name": "aten::cat",
+          "cuda_ms": 6.082913000000005,
+          "cuda_pct": 1.9687232005218178,
+          "cpu_ms": 0.13918633333334582,
+          "calls": 16
+        },
+        {
+          "name": "void at::native::vectorized_elementwise_kernel<4, at::native::CUDAFunctor_add<fl",
+          "cuda_ms": 5.596043666666775,
+          "cuda_pct": 1.811148868593066,
+          "cpu_ms": 0.0,
+          "calls": 44
+        },
+        {
+          "name": "_chunk_scan_fwd_kernel",
+          "cuda_ms": 5.2417173333333436,
+          "cuda_pct": 1.6964718260331355,
+          "cpu_ms": 0.0,
+          "calls": 8
+        },
+        {
+          "name": "void at::native::(anonymous namespace)::CatArrayBatchedCopy_alignedK_contig<at::",
+          "cuda_ms": 4.6343130000000095,
+          "cuda_pct": 1.4998865710523686,
+          "cpu_ms": 0.0,
+          "calls": 8
+        }
+      ]
+    },
+    {
+      "d": 384,
+      "mb": 16,
+      "compile_blocks": true,
+      "compiled_ok": true,
+      "compile_err": "",
+      "step_ms": 132.3978108004667,
+      "tps": 989986.1576830391,
+      "mfu_pct": 9.695077812595658,
+      "top_cuda_ops": []
+    },
+    {
+      "d": 512,
+      "mb": 16,
+      "compile_blocks": false,
+      "compiled_ok": false,
+      "compile_err": "",
+      "step_ms": 261.7640463324885,
+      "tps": 500725.75602500606,
+      "mfu_pct": 12.295887045210462,
+      "top_cuda_ops": [
+        {
+          "name": "MambaChunkScanCombinedFnBackward",
+          "cuda_ms": 45.34340633333317,
+          "cuda_pct": 8.714963912214497,
+          "cpu_ms": 11.935642333333245,
+          "calls": 12
+        },
+        {
+          "name": "aten::mm",
+          "cuda_ms": 42.13386133333314,
+          "cuda_pct": 8.098092108539118,
+          "cpu_ms": 3.270874333333434,
+          "calls": 147
+        },
+        {
+          "name": "MambaChunkScanCombinedFn",
+          "cuda_ms": 21.653627000000274,
+          "cuda_pct": 4.1618085876982205,
+          "cpu_ms": 4.864070333333159,
+          "calls": 12
+        },
+        {
+          "name": "aten::_grouped_mm",
+          "cuda_ms": 19.24688733333314,
+          "cuda_pct": 3.6992352823998007,
+          "cpu_ms": 0.6166286666669005,
+          "calls": 54
+        },
+        {
+          "name": "_TritonCausalConv1dSiLUFnBackward",
+          "cuda_ms": 18.124851999999965,
+          "cuda_pct": 3.4835810510801797,
+          "cpu_ms": 1.1198236666670176,
+          "calls": 12
+        },
+        {
+          "name": "aten::copy_",
+          "cuda_ms": 14.321813333333331,
+          "cuda_pct": 2.7526402723237435,
+          "cpu_ms": 0.8538316666666695,
+          "calls": 247
+        },
+        {
+          "name": "LayerNormFnBackward",
+          "cuda_ms": 13.15346033333337,
+          "cuda_pct": 2.5280838250891646,
+          "cpu_ms": 1.5084980000005404,
+          "calls": 12
+        },
+        {
+          "name": "_layer_norm_bwd_kernel",
+          "cuda_ms": 13.15346033333337,
+          "cuda_pct": 2.5280838250891646,
+          "cpu_ms": 0.0,
+          "calls": 12
+        },
+        {
+          "name": "aten::add_",
+          "cuda_ms": 12.738866333333421,
+          "cuda_pct": 2.44839921291736,
+          "cpu_ms": 0.33272333333359955,
+          "calls": 72
+        },
+        {
+          "name": "_chunk_scan_chunk_state_bwd_dx_kernel",
+          "cuda_ms": 12.552689000000075,
+          "cuda_pct": 2.412616088699812,
+          "cpu_ms": 0.0,
+          "calls": 12
+        },
+        {
+          "name": "_causal_conv1d_silu_bwd_dpre_kernel",
+          "cuda_ms": 12.01747866666659,
+          "cuda_pct": 2.3097491204319964,
+          "cpu_ms": 0.0,
+          "calls": 12
+        },
+        {
+          "name": "void at::native::vectorized_elementwise_kernel<4, at::native::CUDAFunctor_add<fl",
+          "cuda_ms": 11.215426666666609,
+          "cuda_pct": 2.1555954120772522,
+          "cpu_ms": 0.0,
+          "calls": 66
+        },
+        {
+          "name": "_chunk_scan_fwd_kernel",
+          "cuda_ms": 10.44026900000009,
+          "cuda_pct": 2.006610771584794,
+          "cpu_ms": 0.0,
+          "calls": 12
+        },
+        {
+          "name": "aten::topk",
+          "cuda_ms": 9.8936976666667,
+          "cuda_pct": 1.9015602288347717,
+          "cpu_ms": 0.1200909999999767,
+          "calls": 6
+        },
+        {
+          "name": "nvjet_sm90_tst_256x128_64x4_1x2_h_bz_coopA_NNT",
+          "cuda_ms": 9.709901000000091,
+          "cuda_pct": 1.8662346667142367,
+          "cpu_ms": 0.0,
+          "calls": 43
+        },
+        {
+          "name": "void at::native::sbtopk::gatherTopK<float, unsigned int, 2, false>(at::cuda::det",
+          "cuda_ms": 9.385450666666724,
+          "cuda_pct": 1.8038755901702317,
+          "cpu_ms": 0.0,
+          "calls": 6
+        },
+        {
+          "name": "aten::cat",
+          "cuda_ms": 7.9758256666666085,
+          "cuda_pct": 1.5329468709106586,
+          "cpu_ms": 0.20418066666665255,
+          "calls": 24
+        },
+        {
+          "name": "void at::native::(anonymous namespace)::CatArrayBatchedCopy_vectorized<at::nativ",
+          "cuda_ms": 7.9758256666666085,
+          "cuda_pct": 1.5329468709106586,
+          "cpu_ms": 0.0,
+          "calls": 24
+        },
+        {
+          "name": "void at::native::vectorized_elementwise_kernel<8, at::native::converting_copy_ke",
+          "cuda_ms": 7.880681000000094,
+          "cuda_pct": 1.51466014736054,
+          "cpu_ms": 0.0,
+          "calls": 111
+        },
+        {
+          "name": "_state_passing_bwd_kernel",
+          "cuda_ms": 7.082180333333264,
+          "cuda_pct": 1.3611890022347501,
+          "cpu_ms": 0.0,
+          "calls": 12
+        }
+      ]
+    },
+    {
+      "d": 512,
+      "mb": 16,
+      "compile_blocks": true,
+      "compiled_ok": true,
+      "compile_err": "",
+      "step_ms": 239.05354113279222,
+      "tps": 548295.5800566477,
+      "mfu_pct": 13.46401785537073,
+      "top_cuda_ops": []
+    },
+    {
+      "d": 768,
+      "mb": 8,
+      "compile_blocks": false,
+      "compiled_ok": false,
+      "compile_err": "",
+      "step_ms": 284.68122386645217,
+      "tps": 230208.3681877939,
+      "mfu_pct": 15.908750503645436,
+      "top_cuda_ops": [
+        {
+          "name": "aten::mm",
+          "cuda_ms": 53.9381810000002,
+          "cuda_pct": 9.564633318532561,
+          "cpu_ms": 4.345204333333014,
+          "calls": 195
+        },
+        {
+          "name": "MambaChunkScanCombinedFnBackward",
+          "cuda_ms": 43.68465799999973,
+          "cuda_pct": 7.746418727311101,
+          "cpu_ms": 16.06289600000016,
+          "calls": 16
+        },
+        {
+          "name": "aten::_grouped_mm",
+          "cuda_ms": 27.003703333333508,
+          "cuda_pct": 4.788454409053385,
+          "cpu_ms": 0.8416923333333267,
+          "calls": 72
+        },
+        {
+          "name": "MambaChunkScanCombinedFn",
+          "cuda_ms": 21.367634666666902,
+          "cuda_pct": 3.7890337916852053,
+          "cpu_ms": 6.4252383333333585,
+          "calls": 16
+        },
+        {
+          "name": "_TritonCausalConv1dSiLUFnBackward",
+          "cuda_ms": 21.04306933333346,
+          "cuda_pct": 3.7314799709280377,
+          "cpu_ms": 1.492938999999693,
+          "calls": 16
+        },
+        {
+          "name": "aten::copy_",
+          "cuda_ms": 19.28510933333378,
+          "cuda_pct": 3.419748235135086,
+          "cpu_ms": 1.1094996666674752,
+          "calls": 327
+        },
+        {
+          "name": "_causal_conv1d_silu_bwd_dpre_kernel",
+          "cuda_ms": 15.323002666666696,
+          "cuda_pct": 2.7171643375508534,
+          "cpu_ms": 0.0,
+          "calls": 16
+        },
+        {
+          "name": "nvjet_sm90_tst_192x192_64x3_2x1_v_bz_coopB_NNN",
+          "cuda_ms": 13.787776333333522,
+          "cuda_pct": 2.4449290365627276,
+          "cpu_ms": 0.0,
+          "calls": 56
+        },
+        {
+          "name": "_chunk_scan_chunk_state_bwd_dx_kernel",
+          "cuda_ms": 12.753010999999988,
+          "cuda_pct": 2.2614384033864936,
+          "cpu_ms": 0.0,
+          "calls": 16
+        },
+        {
+          "name": "aten::add_",
+          "cuda_ms": 12.729075000000158,
+          "cuda_pct": 2.2571939320516,
+          "cpu_ms": 0.43048866666634666,
+          "calls": 96
+        },
+        {
+          "name": "void at::native::vectorized_elementwise_kernel<4, at::native::CUDAFunctor_add<fl",
+          "cuda_ms": 11.208569666666902,
+          "cuda_pct": 1.987569044771741,
+          "cpu_ms": 0.0,
+          "calls": 88
+        },
+        {
+          "name": "LayerNormFnBackward",
+          "cuda_ms": 11.020431666666665,
+          "cuda_pct": 1.9542073156603286,
+          "cpu_ms": 2.0596179999998374,
+          "calls": 16
+        },
+        {
+          "name": "_layer_norm_bwd_kernel",
+          "cuda_ms": 11.020431666666665,
+          "cuda_pct": 1.9542073156603286,
+          "cpu_ms": 0.0,
+          "calls": 16
+        },
+        {
+          "name": "_chunk_scan_fwd_kernel",
+          "cuda_ms": 10.531097666666774,
+          "cuda_pct": 1.867435752483406,
+          "cpu_ms": 0.0,
+          "calls": 16
+        },
+        {
+          "name": "void at::native::vectorized_elementwise_kernel<8, at::native::converting_copy_ke",
+          "cuda_ms": 10.358946333333593,
+          "cuda_pct": 1.8369088724866864,
+          "cpu_ms": 0.0,
+          "calls": 147
+        },
+        {
+          "name": "_ZN7cutlass13device_kernelIN2at4cuda6detail25enable_3x_kernel_for_sm9xINS_4gemm6",
+          "cuda_ms": 9.18278433333331,
+          "cuda_pct": 1.6283449564511316,
+          "cpu_ms": 0.0,
+          "calls": 24
+        },
+        {
+          "name": "_ZN7cutlass13device_kernelIN2at4cuda6detail25enable_3x_kernel_for_sm9xINS_4gemm6",
+          "cuda_ms": 9.13944500000006,
+          "cuda_pct": 1.6206597727108387,
+          "cpu_ms": 0.0,
+          "calls": 24
+        },
+        {
+          "name": "void at::native::vectorized_elementwise_kernel<4, at::native::converting_copy_ke",
+          "cuda_ms": 8.836692000000069,
+          "cuda_pct": 1.5669738423105235,
+          "cpu_ms": 0.0,
+          "calls": 131
+        },
+        {
+          "name": "_ZN7cutlass13device_kernelIN2at4cuda6detail25enable_3x_kernel_for_sm9xINS_4gemm6",
+          "cuda_ms": 8.537375333333305,
+          "cuda_pct": 1.5138972626091611,
+          "cpu_ms": 0.0,
+          "calls": 24
+        },
+        {
+          "name": "nvjet_sm90_tst_160x256_64x4_1x2_h_bz_coopA_TNN",
+          "cuda_ms": 8.104200666666774,
+          "cuda_pct": 1.4370842004567144,
+          "cpu_ms": 0.0,
+          "calls": 16
+        }
+      ]
+    },
+    {
+      "d": 768,
+      "mb": 8,
+      "compile_blocks": true,
+      "compiled_ok": true,
+      "compile_err": "",
+      "step_ms": 257.5206802672862,
+      "tps": 254488.29947163386,
+      "mfu_pct": 17.58663637756453,
+      "top_cuda_ops": []
+    }
+  ]
+}

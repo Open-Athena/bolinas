@@ -135,3 +135,49 @@ def test_spec_constructs_valid_marin_dna_configs(tmp_path) -> None:
         total_steps=spec.total_steps,
     )
     assert cfg.total_steps == spec.total_steps
+
+
+def test_execution_policy_and_multinode_spec() -> None:
+    from marin_dna.backends.distributed import ParallelConfig
+
+    from isoflops_pilot.spec import build_isoflop_run_spec, choose_execution_policy
+    from isoflops_pilot.submit import build_gpu_submit_argv
+
+    # EP crossover: EP=1 for d<=768, EP=8 for d>=896
+    assert choose_execution_policy(hidden_size=512, global_batch_size=128, nproc_per_node=8) == (1, 1, False)
+    assert choose_execution_policy(hidden_size=768, global_batch_size=128, nproc_per_node=8) == (1, 2, False)
+    assert choose_execution_policy(hidden_size=896, global_batch_size=64, nproc_per_node=8) == (8, 2, False)
+    assert choose_execution_policy(hidden_size=1024, global_batch_size=128, nproc_per_node=8, replicas=2) == (8, 2, False)
+    assert choose_execution_policy(hidden_size=1280, global_batch_size=128, nproc_per_node=8) == (8, 8, False)
+
+    # ParallelConfig accepts 16-GPU DP with intra-node EP=8
+    p = ParallelConfig(dp=16, cp=1, ep=8)
+    assert p.dp_outer == 2
+
+    # Multi-horizon spec + round-trip
+    spec = build_isoflop_run_spec(
+        run_id="test-mh",
+        stage="test",
+        hidden_size=512,
+        budget_flops=3e18,
+        nproc_per_node=8,
+        replicas=1,
+        ep=1,
+        grad_accum_steps=1,
+        extra_horizon_flops=(("mh_c1e18", 1e18),),
+    )
+    assert [h.name for h in spec.horizons] == ["mh_c1e18", "final"]
+    assert spec.horizons[0].target_step < spec.horizons[1].target_step
+    assert spec.from_dict(spec.to_dict()) == spec
+
+    # Multi-node argv uses launch-gang and --replicas 2
+    argv = build_gpu_submit_argv(
+        job_name="test-gang",
+        bus_root="s3://b/r",
+        spec_rels=["specs/a.json"],
+        target_cluster="cw-us-west-01a",
+        nproc_per_node=8,
+        replicas=2,
+    )
+    assert "--replicas" in argv and argv[argv.index("--replicas") + 1] == "2"
+    assert "launch-gang" in argv[-1]

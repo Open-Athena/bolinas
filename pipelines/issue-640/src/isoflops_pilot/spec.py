@@ -29,6 +29,49 @@ PINNED_WANDB_PROJECT = "marin-dna-2"
 PINNED_WANDB_PREFIX = "mdna-exp640"
 
 
+def max_safe_micro_batch(hidden_size: int) -> int:
+    """Empirical 80GB H100 HBM-safe micro-batch ceiling without activation checkpointing."""
+    if hidden_size <= 512:
+        return 16
+    if hidden_size <= 768:
+        return 8
+    if hidden_size <= 1152:
+        return 4
+    return 2
+
+
+def choose_execution_policy(
+    *,
+    hidden_size: int,
+    global_batch_size: int,
+    nproc_per_node: int = 8,
+    replicas: int = 1,
+) -> tuple[int, int, bool]:
+    """Return generalizable (ep, grad_accum_steps, activation_checkpointing) for H100 runs.
+
+    Policy calibrated from Round 1A multi-scale profiling (zero optimization-math change):
+    1. EP crossover: EP=1 for d <= 768 (<=1.89B total params), EP=min(8, nproc_per_node)
+       for d >= 896 (>=3.21B total params).
+    2. AC=False across d <= 1280, packing micro_batch_size up to the HBM-safe ceiling.
+    """
+    world_size = nproc_per_node * replicas
+    if global_batch_size % world_size != 0:
+        raise ValueError(
+            f"global_batch_size ({global_batch_size}) must be divisible by world_size ({world_size})"
+        )
+    ep = 1 if hidden_size <= 768 else min(8, nproc_per_node)
+    local_bs = global_batch_size // world_size
+    mb_cap = max_safe_micro_batch(hidden_size)
+    # Pick largest divisor of local_bs <= mb_cap
+    mb = 1
+    for cand in range(min(local_bs, mb_cap), 0, -1):
+        if local_bs % cand == 0:
+            mb = cand
+            break
+    grad_accum_steps = local_bs // mb
+    return ep, grad_accum_steps, False
+
+
 @dataclass(frozen=True)
 class MergeHorizonSpec:
     """One WSM merge evaluation horizon."""
@@ -78,6 +121,7 @@ class IsoFlopRunSpec:
     horizons: tuple[MergeHorizonSpec, ...] = ()
     primary_horizon: str = "final"
     nproc_per_node: int = 8
+    replicas: int = 1
     ep: int = 8
     activation_checkpointing: bool = False
     val_batch_size: int = 32
@@ -99,6 +143,10 @@ class IsoFlopRunSpec:
     attempt: int = 1
     label: str = "pilot_wsm"
     tags: dict[str, Any] = field(default_factory=dict)
+
+    @property
+    def world_size(self) -> int:
+        return self.nproc_per_node * self.replicas
 
     @property
     def wandb_run_id(self) -> str:
@@ -161,12 +209,14 @@ def build_isoflop_run_spec(
     nproc_per_node: int,
     ep: int,
     grad_accum_steps: int = 1,
+    replicas: int = 1,
     batch_size_override: int | None = None,
     target_steps: int = DEFAULT_TARGET_STEPS,
     min_batch_size: int = 32,
     activation_checkpointing: bool = False,
     val_batch_size: int = 32,
     run_validation: bool = True,
+    extra_horizon_flops: tuple[tuple[str, float], ...] = (),
     collect_step_profile: bool = False,
     max_steps_this_invocation: int | None = None,
     temporary_ckpt_root: str | None = None,
@@ -184,27 +234,49 @@ def build_isoflop_run_spec(
         seq_len=PINNED_SEQ_LEN,
     )
     tc = rec.train_config
-    if tc.batch_size % nproc_per_node != 0:
+    world_size = nproc_per_node * replicas
+    if tc.batch_size % world_size != 0:
         raise ValueError(
-            f"global_batch_size ({tc.batch_size}) must be divisible by nproc_per_node ({nproc_per_node})"
+            f"global_batch_size ({tc.batch_size}) must be divisible by world_size ({world_size})"
         )
-    local_bs = tc.batch_size // nproc_per_node
+    local_bs = tc.batch_size // world_size
     if local_bs % grad_accum_steps != 0:
         raise ValueError(
             f"local_batch_size ({local_bs}) must be divisible by grad_accum_steps ({grad_accum_steps})"
         )
 
-    win_steps = int(tc.wsm_window_steps or max(1, round(0.20 * tc.num_steps)))
-    snap_every = max(1, win_steps // 20)
-    horizon = MergeHorizonSpec(
-        name="final",
-        target_step=tc.num_steps,
-        window_steps=win_steps,
-        snapshot_every=snap_every,
-        tokens=tc.num_steps * tc.tokens_per_batch,
-    )
-
     fb = rec.flop_breakdown
+    horizons: list[MergeHorizonSpec] = []
+    if run_validation:
+        for h_name, h_flops in extra_horizon_flops:
+            if h_flops <= 0 or h_flops >= budget_flops:
+                raise ValueError(
+                    f"Extra horizon {h_name!r} flops ({h_flops:.3e}) must lie in (0, {budget_flops:.3e})"
+                )
+            h_tokens = h_flops / fb.train_flops_per_token
+            h_step = max(tc.warmup_steps + 20, round(h_tokens / tc.tokens_per_batch))
+            h_step = min(h_step, tc.num_steps - 1)
+            h_win = max(1, round(0.20 * h_step))
+            horizons.append(
+                MergeHorizonSpec(
+                    name=h_name,
+                    target_step=h_step,
+                    window_steps=h_win,
+                    snapshot_every=max(1, h_win // 20),
+                    tokens=h_step * tc.tokens_per_batch,
+                )
+            )
+        win_steps = int(tc.wsm_window_steps or max(1, round(0.20 * tc.num_steps)))
+        horizons.append(
+            MergeHorizonSpec(
+                name="final",
+                target_step=tc.num_steps,
+                window_steps=win_steps,
+                snapshot_every=max(1, win_steps // 20),
+                tokens=tc.num_steps * tc.tokens_per_batch,
+            )
+        )
+
     realized_tokens = tc.num_steps * tc.tokens_per_batch
     realized_flops = float(fb.train_flops_per_token * realized_tokens)
     all_tags: dict[str, Any] = {
@@ -225,6 +297,8 @@ def build_isoflop_run_spec(
         "micro_batch_size": local_bs // grad_accum_steps,
         "grad_accum_steps": grad_accum_steps,
         "nproc_per_node": nproc_per_node,
+        "replicas": replicas,
+        "world_size": world_size,
         "ep": ep,
         "target_steps_setting": target_steps,
     }
@@ -248,9 +322,10 @@ def build_isoflop_run_spec(
         epsilon=tc.epsilon,
         muon_momentum=tc.muon_momentum,
         init_scale_mult=h.init_scale_mult,
-        horizons=(horizon,) if run_validation else (),
+        horizons=tuple(horizons),
         primary_horizon="final",
         nproc_per_node=nproc_per_node,
+        replicas=replicas,
         ep=ep,
         activation_checkpointing=activation_checkpointing,
         val_batch_size=val_batch_size,
