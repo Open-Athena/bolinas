@@ -1017,6 +1017,247 @@ def plot_fig5_stability_and_invariance(summary: dict[str, Any], svg_dir: Path, p
     _save_fig(fig, svg_dir, png_dir, "fig5_stability_and_invariance")
 
 
+def plot_fig_grid_and_setup_boundaries(summary: dict[str, Any], svg_dir: Path, png_dir: Path) -> None:
+    """Unconfounded grid and single-budget setup boundaries under unmodified scaling.py."""
+    fig, (ax1, ax2) = plt.subplots(1, 2, figsize=(13.2, 4.7))
+    fits = summary["fits"]
+
+    # Panel A: Odd-64 d_ff rounding dips at C = 3e17 and C = 1e18 (unmodified scaling.py)
+    for bf_lbl, recs_all, col in [
+        ("C = 3e17 (d* = 291 < 384 floor)", summary["records"]["c3e17_all"], C_GRAY),
+        ("C = 1e18 (d* = 386)", summary["records"]["c1e18_r1b_all"], C_BLUE),
+    ]:
+        recs_s = sorted(recs_all, key=lambda r: r["hidden_size"])
+        ds = [r["hidden_size"] for r in recs_s]
+        ls = [r["loss_10_1"] for r in recs_s]
+        ax1.plot(ds, ls, color=col, linewidth=1.4, alpha=0.6, linestyle="--", zorder=2)
+        for r in recs_s:
+            dm = r["hidden_size"]
+            is_odd64 = (dm % 128) != 0
+            ax1.scatter(
+                [dm], [r["loss_10_1"]],
+                color=C_VERM if is_odd64 else col,
+                marker="D" if is_odd64 else "o",
+                s=75 if is_odd64 else 55,
+                edgecolors=C_DARK if is_odd64 else "white",
+                linewidth=0.9,
+                zorder=4,
+            )
+            if is_odd64:
+                ax1.annotate(
+                    f"d={dm}\n(+32 d_ff)",
+                    (dm, r["loss_10_1"]),
+                    textcoords="offset points",
+                    xytext=(0, -24),
+                    ha="center",
+                    fontsize=7.7,
+                    color=C_VERM,
+                    fontweight="bold",
+                )
+        ax1.annotate(
+            "C = 3e17\n(d* = 291 < 384)" if "3e17" in bf_lbl else bf_lbl,
+            (ds[-1], ls[-1]),
+            textcoords="offset points",
+            xytext=(8, -6) if "3e17" in bf_lbl else (-4, 7),
+            ha="left" if "3e17" in bf_lbl else "right",
+            fontsize=8.2,
+            color=col,
+            fontweight="bold",
+        )
+
+    ax1.axvline(384, color=C_DARK, linestyle=":", linewidth=1.1, alpha=0.7)
+    ax1.text(390, 1.1695, "d = 384 floor (#627)", fontsize=7.6, color=C_DARK)
+    ax1.scatter([], [], color=C_VERM, marker="D", s=65, edgecolors=C_DARK, label="Odd-64 (d_ff/d = 0.57-0.60)")
+    ax1.scatter([], [], color=C_BLUE, marker="o", s=55, label="Clean d % 128 == 0 (d_ff/d = 0.50)")
+    ax1.set_xlabel("Model Width d_model")
+    ax1.set_ylabel("10:1 Repeat-Weighted Val Loss (nats)")
+    ax1.set_title("A. Odd-64 d_ff Rounding Dips (-1.1 to -2.7 mnat)")
+    ax1.set_ylim(1.168, 1.203)
+    ax1.grid(True, alpha=0.5)
+    ax1.legend(loc="upper left", fontsize=8.0)
+    ax1.spines["top"].set_visible(False)
+    ax1.spines["right"].set_visible(False)
+
+    # Panel B: Dedicated 3e18 vs 3e18 harvested from unmodified 1e19 WSM trajectories
+    recs_ded = summary["records"]["c3e18"]
+    recs_mh = summary["records"]["mh_c3e18"]
+    f_ded = fits["c3e18"]
+    f_mh = fits["mh_c3e18"]
+
+    for recs, f, col, lstyle, lbl, mk in [
+        (recs_ded, f_ded, C_GREEN, "-", "Dedicated C = 3e18 (unmodified scaling.py)", "o"),
+        (recs_mh, f_mh, C_VERM, "--", "Harvested 3e18 horizon (from unmodified 1e19)", "s"),
+    ]:
+        xs = np.array([r["tokens"] for r in recs])
+        ys = np.array([r["loss_10_1"] for r in recs])
+        lg = np.linspace(math.log10(xs.min()) - 0.04, math.log10(xs.max()) + 0.04, 150)
+        ax2.plot(10.0**lg, f["a"] * lg * lg + f["b"] * lg + f["c"], color=col, linestyle=lstyle, linewidth=2.1)
+        ax2.scatter(xs, ys, color=col, marker=mk, s=55, zorder=4, label=lbl)
+        ax2.scatter([f["x_opt"]], [f["loss_opt"]], color=col, marker="*", s=195, edgecolors=C_DARK, zorder=6)
+
+    d_bias = (f_mh["x_opt"] / f_ded["x_opt"] - 1.0) * 100.0
+    l_bias = (f_mh["loss_opt"] - f_ded["loss_opt"]) * 1000.0
+    ax2.annotate(
+        f"WSM reuse bias: D* {d_bias:+.1f}%, L* {l_bias:+.1f} mnat\n(RMSE still looks tight: {f_mh['rmse']*1000:.2f} mnat)",
+        xy=(f_mh["x_opt"], f_mh["loss_opt"]),
+        textcoords="offset points",
+        xytext=(-130, 34),
+        ha="left",
+        fontsize=8.0,
+        color=C_VERM,
+        fontweight="bold",
+        bbox={"boxstyle": "round,pad=0.3", "facecolor": "#FFF7ED", "edgecolor": C_VERM},
+        arrowprops={"arrowstyle": "->", "color": C_VERM, "lw": 1.3},
+    )
+    ax2.text(
+        0.47, 0.25,
+        "Other unmodified-recipe checks:\n"
+        "• Missing left bracket (1e18 d=256): D* -30.1%\n"
+        "• Harvested 1e18 from 3e18 WSM: L* +5.3 mnat",
+        transform=ax2.transAxes,
+        fontsize=7.5,
+        color=C_DARK,
+        bbox={"boxstyle": "round,pad=0.3", "facecolor": "#F8FAFC", "edgecolor": "#CBD5E1"},
+    )
+    ax2.set_xscale("log")
+    ax2.set_xticks([3e9, 5e9, 10e9, 20e9, 30e9])
+    ax2.xaxis.set_major_formatter(FuncFormatter(lambda x, _: f"{x/1e9:.0f}B"))
+    ax2.xaxis.set_minor_formatter(FuncFormatter(lambda _x, _: ""))
+    ax2.set_xlabel("Realized Tokens at C = 3e18 (log scale)")
+    ax2.set_ylabel("10:1 Repeat-Weighted Val Loss (nats)")
+    ax2.set_title("B. WSM Horizon Reuse & Unbracketed-Grid Bias")
+    ax2.grid(True, alpha=0.5)
+    ax2.legend(loc="lower left", fontsize=7.9)
+    ax2.spines["top"].set_visible(False)
+    ax2.spines["right"].set_visible(False)
+
+    fig.tight_layout()
+    _save_fig(fig, svg_dir, png_dir, "fig_grid_and_setup_boundaries")
+
+
+def plot_fig_scaling_heuristic_anomalies(summary: dict[str, Any], svg_dir: Path, png_dir: Path) -> None:
+    """Controlled (C, d) probes and unmodified-recipe RMS telemetry for #629 scaling.py."""
+    fig, (ax1, ax2) = plt.subplots(1, 2, figsize=(13.2, 4.7))
+    r1b = summary["raw"]["r1b"]
+    r2 = summary["raw"]["r2"]
+    r3 = summary["raw"]["r3"]
+    r4 = summary["raw"]["r4"]
+
+    # Panel A: Controlled (C, d) GBS / step-count probes, marking scaling.py default
+    groups = [
+        ("1e18 d=384 (10.3B)", C_BLUE, "o-", [
+            (32, r1b["r1b-gbs-c1e18-d384-b32"]["primary_loss"], False),
+            (64, r1b["r1b-gbs-c1e18-d384-b64"]["primary_loss"], False),
+            (128, r1b["r1b-c1e18-d384"]["primary_loss"], True),
+            (256, r1b["r1b-gbs-c1e18-d384-b256"]["primary_loss"], False),
+        ]),
+        ("1e18 d=512 (4.1B)", C_SKY, "v-", [
+            (32, r1b["r1b-c1e18-d512"]["primary_loss"], True),
+            (128, r1b["r1b-gbs-c1e18-d512-b128"]["primary_loss"], False),
+        ]),
+        ("1e19 d=512 (41.2B)", C_VERM, "s-", [
+            (128, r3["r3-c1e19-d512-b128"]["primary_loss"], False),
+            (256, r3["r3-c1e19-d512-b256"]["primary_loss"], False),
+            (512, r3["r3-c1e19-d512"]["primary_loss"], True),
+        ]),
+        ("1e19 d=384 (103.2B)", C_ORANGE, "^--", [
+            (256, r3["r3-c1e19-d384-b256"]["primary_loss"], False),
+            (1024, r3["r3-c1e19-d384"]["primary_loss"], True),
+        ]),
+        ("3e19 d=1024 (18.6B)", C_PURPLE, "D-", [
+            (128, r4["r4-c3e19-d1024-b128"]["primary_loss"], False),
+            (256, r4["r4-c3e19-d1024"]["primary_loss"], True),
+        ]),
+    ]
+
+    ax1.axvspan(380, 1400, color="#FEF2F2", alpha=0.8, zorder=0, label="beta2 clamped at 0.80 (GBS >= 512)")
+    for lbl, col, fmt, pts in groups:
+        xs = [p[0] for p in pts]
+        ls = [p[1] for p in pts]
+        m = min(ls)
+        ds = [(v - m) * 1000.0 for v in ls]
+        ax1.plot(xs, ds, fmt, color=col, linewidth=2.0, markersize=6.5, label=lbl, zorder=3)
+        for x_v, d_v, is_def in zip(xs, ds, [p[2] for p in pts]):
+            if is_def:
+                ax1.scatter([x_v], [d_v], s=165, facecolors="none", edgecolors=C_DARK, linewidth=1.8, zorder=5)
+
+    ax1.scatter([], [], s=130, facecolors="none", edgecolors=C_DARK, linewidth=1.8, label="scaling.py default (target_steps=2^14)")
+    ax1.annotate("+8.37 mnat\n(8.8k steps)", (256, 8.37), textcoords="offset points", xytext=(10, -4), fontsize=7.9, color=C_PURPLE, fontweight="bold")
+    ax1.annotate("+4.01 mnat\n(9.8k steps, b2=0.80)", (512, 4.01), textcoords="offset points", xytext=(-6, 12), ha="center", fontsize=7.6, color=C_VERM, fontweight="bold")
+    ax1.annotate("+4.32 mnat\n(12.3k steps,\nb2=0.80)", (1024, 4.32), textcoords="offset points", xytext=(-10, 10), ha="center", fontsize=7.5, color=C_ORANGE, fontweight="bold")
+    ax1.annotate("+2.61\n(3.9k)", (128, 2.61), textcoords="offset points", xytext=(0, 8), ha="center", fontsize=7.4, color=C_SKY, fontweight="bold")
+    ax1.annotate("+2.34\n(4.9k)", (256, 2.34), textcoords="offset points", xytext=(-10, 8), ha="right", fontsize=7.4, color=C_BLUE, fontweight="bold")
+
+    ax1.set_xscale("log", base=2)
+    ax1.set_xlim(24, 1450)
+    ax1.set_xticks([32, 64, 128, 256, 512, 1024])
+    ax1.get_xaxis().set_major_formatter(FuncFormatter(lambda x, _: f"{int(x)}"))
+    ax1.set_ylim(-0.5, 9.7)
+    ax1.set_xlabel("Global Batch Size (sequences of 8,192 tok)")
+    ax1.set_ylabel("Validation Loss Penalty vs Group Best (mnat)")
+    ax1.set_title("A. Controlled (C, d) Batch-Size & Step-Count Probes")
+    ax1.grid(True, alpha=0.5)
+    ax1.legend(loc="upper left", fontsize=7.2)
+    ax1.spines["top"].set_visible(False)
+    ax1.spines["right"].set_visible(False)
+
+    # Panel B: Pre-norm residual RMS on unmodified scaling.py runs (1e18, 3e18, 1e19 default) + 3e19 d=1024 pair
+    unmod_runs = [
+        r2[f"r2-c1e18-d{dm}"] for dm in (256, 384, 512, 640, 768)
+    ] + [
+        r2[f"r2-c3e18-d{dm}"] for dm in (384, 512, 640, 768, 896)
+    ] + [
+        r3[f"r3-c1e19-d{dm}"] for dm in (384, 512, 640, 768, 896, 1024)
+    ] + [
+        r4["r4-c3e19-d1024"],
+        r4["r4-c3e19-d1024-b128"],
+    ]
+
+    ds_u = [d["spec"]["hidden_size"] for d in unmod_runs]
+    rms_u = [float(d["metrics_summary"]["summary"]["activations/residual_rms"]["final"]) for d in unmod_runs]
+    lrs_u = [float(d["spec"]["muonh_lr"]) * 1e3 for d in unmod_runs]
+
+    sc = ax2.scatter(ds_u, rms_u, c=lrs_u, cmap="viridis", s=78, edgecolors=C_DARK, linewidth=0.75, zorder=4)
+    cb = plt.colorbar(sc, ax=ax2)
+    cb.set_label("MuonH LR (x1e-3)")
+    ax2.axhline(100, color=C_VERM, linestyle="--", linewidth=1.2, alpha=0.8)
+    ax2.text(262, 128, "Watch threshold (RMS > 100; 0 dead experts at end)", fontsize=7.6, color=C_VERM, fontweight="bold")
+
+    rms_1024_hi = float(r4["r4-c3e19-d1024"]["metrics_summary"]["summary"]["activations/residual_rms"]["final"])
+    rms_1024_lo = float(r4["r4-c3e19-d1024-b128"]["metrics_summary"]["summary"]["activations/residual_rms"]["final"])
+    ax2.annotate(
+        "",
+        xy=(1024, rms_1024_lo * 1.15),
+        xytext=(1024, rms_1024_hi * 0.88),
+        arrowprops={"arrowstyle": "->", "color": C_PURPLE, "lw": 1.8},
+    )
+    ax2.annotate(
+        "3e19 d=1024:\n8.8k -> 17.7k steps\nRMS 277 -> 65\n(peak dead: 96 -> 1)",
+        xy=(1024, 150),
+        xytext=(480, 560),
+        textcoords="data",
+        ha="center",
+        fontsize=7.6,
+        color=C_PURPLE,
+        fontweight="bold",
+        bbox={"boxstyle": "round,pad=0.28", "facecolor": "#FAF5FF", "edgecolor": C_PURPLE},
+        arrowprops={"arrowstyle": "->", "color": C_PURPLE, "lw": 1.2, "connectionstyle": "arc3,rad=-0.12"},
+    )
+    ax2.text(440, 46, "LR < 4.5e-3 (RMS < 100)", fontsize=7.8, color=C_GREEN, fontweight="bold", ha="center")
+    ax2.set_yscale("log")
+    ax2.set_xticks([256, 384, 512, 640, 768, 896, 1024])
+    ax2.set_xlim(220, 1080)
+    ax2.set_xlabel("Model Width d_model")
+    ax2.set_ylabel("Final Pre-Norm Residual RMS (log scale)")
+    ax2.set_title("B. Residual RMS on Unmodified scaling.py (1e18-1e19) & d=1024 Pair")
+    ax2.grid(True, alpha=0.5)
+    ax2.spines["top"].set_visible(False)
+    ax2.spines["right"].set_visible(False)
+
+    fig.tight_layout()
+    _save_fig(fig, svg_dir, png_dir, "fig_scaling_heuristic_anomalies")
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Generate summary JSON and SVG/PNG report figures")
     parser.add_argument("--evidence-dir", type=Path, default=Path("pipelines/issue-640/evidence"))
@@ -1037,8 +1278,10 @@ def main(argv: list[str] | None = None) -> int:
     plot_fig3_calibration_traps(summary, args.svg_dir, args.png_dir)
     plot_fig4_efficiency_playbook(summary, args.svg_dir, args.png_dir)
     plot_fig5_stability_and_invariance(summary, args.svg_dir, args.png_dir)
+    plot_fig_grid_and_setup_boundaries(summary, args.svg_dir, args.png_dir)
+    plot_fig_scaling_heuristic_anomalies(summary, args.svg_dir, args.png_dir)
 
-    print("Generated summary_metrics.json and 5 SVG/PNG figures cleanly.")
+    print("Generated summary_metrics.json and all SVG/PNG figures cleanly.")
     print("  1e20 completed:", summary["c1e20_completed"])
     print("  has_d1024_b128:", summary["has_d1024_b128"])
     return 0
